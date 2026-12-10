@@ -1,3 +1,11 @@
+"""采样时序回归：防“假 stale”，同时保留“真 stale”拦截。
+
+对应上游修复——相机阻塞、preview 耗时不能被算成反馈过期，但真正过期的反馈仍要拒绝，
+且场景 reset 后、下一次采集前必须重新等一帧有效样本。
+
+失败说明采样循环的时序补丁被破坏；逐条判定见 docs/00_快速开始.md 的「测试与验证」。
+"""
+
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -52,20 +60,36 @@ class TestSamplingTiming(unittest.TestCase):
             )
 
     def test_camera_wait_does_not_make_continuous_feedback_look_stale(self):
+        """相机阻塞 0.35s 不应把连续反馈判成过期；失败=连续采集随机 stale、整集作废。"""
         sample = self.sample(camera_delay=0.35)
-        self.assertAlmostEqual(sample.stream_age_s[0], 0.0)
-        self.assertAlmostEqual(sample.host_timestamp, 10.35)
+        self.assertAlmostEqual(
+            sample.stream_age_s[0], 0.0,
+            msg='相机等待被算进了 stream_age_s：连续反馈被误判为过期',
+        )
+        self.assertAlmostEqual(
+            sample.host_timestamp, 10.35,
+            msg=f'host_timestamp 应取相机返回时刻 10.35，实际 {sample.host_timestamp}',
+        )
 
     def test_preview_delay_is_not_added_to_saved_sample_age(self):
+        """preview 额外耗时不应进入保存样本的 age；失败=开 --preview 时数据被误判过期。"""
         sample = self.sample(preview_delay=0.35)
-        self.assertAlmostEqual(sample.stream_age_s[0], 0.0)
-        self.assertAlmostEqual(sample.host_timestamp, 10.0)
+        self.assertAlmostEqual(
+            sample.stream_age_s[0], 0.0,
+            msg='preview 耗时被算进了 stream_age_s',
+        )
+        self.assertAlmostEqual(
+            sample.host_timestamp, 10.0,
+            msg=f'preview 不应推进样本时间戳，实际 {sample.host_timestamp}',
+        )
 
     def test_actual_stale_feedback_is_still_rejected(self):
+        """真·过期反馈仍要拦截；失败=修“假 stale”时把“真 stale”一起放过了。"""
         with self.assertRaisesRegex(RuntimeError, 'stale stream: state_joints'):
             self.sample(camera_delay=0.35, stale=True)
 
     def test_record_revalidates_devices_after_scene_reset_before_capture(self):
+        """reset 后必须重新等有效样本再采；失败=每集首帧是死帧。"""
         events = []
 
         class Writer:
@@ -96,7 +120,10 @@ class TestSamplingTiming(unittest.TestCase):
                  patch('builtins.input', side_effect=user_input):
                 self.assertEqual(cli._run_record(args, {'goal_sequence': ['center']}), 0)
         ready_between_input_and_capture = events[events.index('input') + 1:events.index('capture')]
-        self.assertIn('ready', ready_between_input_and_capture)
+        self.assertIn(
+            'ready', ready_between_input_and_capture,
+            msg=f'场景 reset 后没有重新等有效样本就采集，事件顺序 {events}',
+        )
 
 
 if __name__ == '__main__':

@@ -1,3 +1,9 @@
+"""vendored 采集器（src/piper_collect）的单元与集成回归。
+
+覆盖只读契约、主从读取分流、同步规则、相机、数据集落盘与 CLI 行为；
+失败说明采集器实现或数据契约被改坏。逐条判定见 docs/00_快速开始.md 的「测试与验证」。
+"""
+
 import math
 import io
 import tempfile
@@ -28,6 +34,7 @@ def gripper_message(value, timestamp, hz=50.0, field="gripper_state"):
 
 class TestUnits(unittest.TestCase):
     def test_raw_arm_to_si_converts_millidegrees_and_micrometres(self):
+        """mdeg→rad、μm→m、float32；失败=单位换算错，整批数据报废。"""
         raw_arm_to_si = getattr(core, "raw_arm_to_si", None)
         self.assertTrue(callable(raw_arm_to_si), "raw_arm_to_si must be implemented")
 
@@ -39,6 +46,7 @@ class TestUnits(unittest.TestCase):
 
 class TestReadOnlySource(unittest.TestCase):
     def test_connect_disables_sdk_initialization_and_never_sends_commands(self):
+        """只读契约：ConnectPort(piper_init=False) 且禁止使能/写指令；失败=可能动量产臂。"""
         class TrapInterface:
             def __init__(self, **kwargs):
                 self.constructor_kwargs = kwargs
@@ -64,6 +72,7 @@ class TestReadOnlySource(unittest.TestCase):
         self.assertEqual(source.interface.connect_kwargs, {"piper_init": False})
 
     def test_read_separates_follower_feedback_from_leader_control(self):
+        """state 取从臂反馈、action 取主臂控制帧；失败=主从读混或 state/action 互换。"""
         class ReadInterface:
             def __init__(self, **_kwargs):
                 pass
@@ -97,6 +106,7 @@ class TestReadOnlySource(unittest.TestCase):
 
 class TestSynchronizer(unittest.TestCase):
     def test_builds_state_action_images_and_timing(self):
+        """age = host − 各流时间戳；失败=时间基准错，stale 判定与时间轴一起错。"""
         synchronizer_class = getattr(core, "SampleSynchronizer", None)
         self.assertTrue(callable(synchronizer_class), "SampleSynchronizer must be implemented")
         sync = synchronizer_class(max_stream_age_s=0.2, max_camera_skew_s=0.08)
@@ -132,6 +142,7 @@ class TestSynchronizer(unittest.TestCase):
         np.testing.assert_allclose(sample.camera_age_s, [0.02, 0.01], atol=1e-6)
 
     def test_rejects_stale_robot_stream(self):
+        """state 旧 0.25s 必须拒绝；失败=过期反馈写进数据集。"""
         sync = core.SampleSynchronizer(max_stream_age_s=0.2)
         arm = core.RawArmFrame(
             state_joints=[0] * 6,
@@ -157,6 +168,7 @@ class TestSynchronizer(unittest.TestCase):
             sync.build(arm, cameras, host_timestamp=100.25)
 
     def test_allows_held_leader_action_while_follower_feedback_is_fresh(self):
+        """action Hz=0/旧 0.5s 仍通过；失败=leader 静止时整段采集丢帧。"""
         sync = core.SampleSynchronizer(max_stream_age_s=0.2)
         arm = core.RawArmFrame(
             state_joints=[0] * 6,
@@ -184,6 +196,7 @@ class TestSynchronizer(unittest.TestCase):
         np.testing.assert_allclose(sample.action[:6], np.deg2rad([1.0] * 6), atol=1e-6)
 
     def test_rejects_camera_pair_with_excessive_skew(self):
+        """相机偏斜 0.2s 必须拒绝；失败=图像与状态不同步。"""
         sync = core.SampleSynchronizer(max_camera_skew_s=0.08)
         arm = core.RawArmFrame(
             state_joints=[0] * 6,
@@ -211,6 +224,7 @@ class TestSynchronizer(unittest.TestCase):
 
 class TestCamera(unittest.TestCase):
     def test_preview_places_external_left_and_wrist_right_in_bgr(self):
+        """预览左 external、右 wrist 且 RGB→BGR；失败=现场判断方向/颜色错。"""
         preview_frames = {
             "external": core.CameraFrame(
                 np.full((2, 3, 3), [10, 20, 30], dtype=np.uint8), 1.0
@@ -227,6 +241,7 @@ class TestCamera(unittest.TestCase):
         np.testing.assert_array_equal(composed[0, -1], [60, 50, 40])
 
     def test_preview_window_displays_composed_frame_and_closes(self):
+        """预览窗口 show/waitKey(1)/close 都要调用；失败=窗口不关或阻塞采集循环。"""
         displayed = []
         delays = []
         closed = []
@@ -249,6 +264,7 @@ class TestCamera(unittest.TestCase):
         self.assertEqual(closed, ["Piper: external (left) | wrist (right)"])
 
     def test_device_path_is_resolved_to_opencv_integer_index(self):
+        """/dev/video2 → OpenCV 索引 2；失败=直接传路径给 VideoCapture 打不开相机。"""
         received_devices = []
 
         class FakeCapture:
@@ -272,6 +288,7 @@ class TestCamera(unittest.TestCase):
         self.assertEqual(received_devices, [2])
 
     def test_read_returns_rgb_frame_with_capture_timestamp(self):
+        """读出的 BGR 转 RGB、时间戳取注入 clock；失败=颜色通道或时间戳错。"""
         class FakeCapture:
             def isOpened(self):
                 return True
@@ -295,6 +312,7 @@ class TestCamera(unittest.TestCase):
         self.assertEqual(frame.timestamp, 123.5)
 
     def test_read_rejects_camera_that_ignored_requested_resolution(self):
+        """相机忽略请求分辨率时必须报错；失败=形状对不上 schema 却静默入库。"""
         class FakeCapture:
             def isOpened(self):
                 return True
@@ -318,6 +336,7 @@ class TestCamera(unittest.TestCase):
 
 class TestDataset(unittest.TestCase):
     def test_episode_writer_creates_reloadable_lerobot_episode(self):
+        """写 1 集后 inspect_dataset 得 1 集 2 帧且 issues 空；失败=LeRobot v3 落盘契约坏。"""
         feature_builder = getattr(dataset_module, "build_features", None)
         writer_class = getattr(dataset_module, "EpisodeWriter", None)
         self.assertTrue(callable(feature_builder), "build_features must be implemented")
@@ -395,6 +414,7 @@ class TestDataset(unittest.TestCase):
 
 class TestCli(unittest.TestCase):
     def test_open_devices_closes_first_camera_if_second_camera_fails(self):
+        """第二台相机失败要关掉第一台；失败=句柄泄漏，下次 record 打不开。"""
         cameras = []
 
         class FakeCamera:
@@ -428,6 +448,7 @@ class TestCli(unittest.TestCase):
         self.assertTrue(cameras[0].closed)
 
     def test_record_dry_run_prints_resolved_plan_without_creating_dataset(self):
+        """--dry-run 只打印计划、不建 root；失败=dry-run 变成了真采集。"""
         main = getattr(cli_module, "main", None)
         self.assertTrue(callable(main), "CLI main must be implemented")
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -458,6 +479,7 @@ class TestCli(unittest.TestCase):
             self.assertFalse(root.exists())
 
     def test_probe_snapshot_reports_control_and_feedback_streams(self):
+        """probe 报告四路 Hz 与 valid；失败=坏链路被报成 valid。"""
         probe_snapshot = getattr(cli_module, "probe_snapshot", None)
         self.assertTrue(callable(probe_snapshot), "probe_snapshot must be implemented")
         arm = core.RawArmFrame(
@@ -491,6 +513,7 @@ class TestCli(unittest.TestCase):
         self.assertTrue(report["valid"])
 
     def test_capture_frames_adds_exact_episode_length(self):
+        """帧数与 episode 时间轴（fps=10 → 0.0/0.1/0.2）；失败=时长对不上。"""
         capture_frames = getattr(cli_module, "capture_frames", None)
         self.assertTrue(callable(capture_frames), "capture_frames must be implemented")
 

@@ -47,6 +47,7 @@ from conftest import (
 
 @pytest.mark.hardware
 def test_probe_reports_valid_streams() -> None:
+    """probe 必须报 valid；失败=某路 CAN 为 0 Hz、相机打不开或偏斜超限，看 stderr 定位。"""
     cameras = capture_settings(load_cameras_config())
     local_env = load_local_env()
     can = local_env.get("PIPER_CAN", "can0") or "can0"

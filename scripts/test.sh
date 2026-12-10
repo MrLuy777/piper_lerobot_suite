@@ -18,7 +18,9 @@ usage() {
 
 作用：
   用本仓 .venv 运行 pytest，隔离 PYTHONPATH 与第三方 pytest 插件。
-  不带参数时默认执行 -m "not hardware"。
+  不带参数时默认执行 -m "not hardware"：会过滤掉 2 个真机用例，显示为
+  deselected（不是 skipped）；显式 -m hardware 才跑它们，缺 configs 时才 skip。
+  每个用例断言什么、失败说明什么：docs/00_快速开始.md 的「测试与验证」。
 
 常用：
   scripts/test.sh                          # 无硬件测试（CI 同款）
@@ -31,6 +33,7 @@ usage() {
 
 环境变量：
   PIPER_TEST_KEEP_PYTHONPATH=1  保留调用者的 PYTHONPATH（调试用，可能再次触发插件报错）
+  PIPER_TEST_TRACE=0            关闭逐用例追踪输出，只保留 pytest 原样输出
 EOF
 }
 

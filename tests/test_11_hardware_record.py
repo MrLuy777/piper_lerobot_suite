@@ -47,6 +47,7 @@ from conftest import (
 
 @pytest.mark.hardware
 def test_record_one_episode_and_validate(tmp_path) -> None:
+    """录 1 集 5s 后 piper-check 必须通过；失败=采集→落盘→校验闭环坏，先看 preflight 是否超时。"""
     cameras = capture_settings(load_cameras_config())
     local_env = load_local_env()
     can = local_env.get("PIPER_CAN", "can0") or "can0"

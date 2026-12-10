@@ -73,8 +73,13 @@ uv run piper-collect --help
 `lerobot-robot-wego-piper==0.3.1`、`piper-sdk==0.7.0a1`，并以 editable 方式安装本仓
 （`src/` 布局，包名 `piper-tasks`）。三条命令都不需要 CAN 与相机。
 
-`hardware` marker 标记真实 CAN + 相机的冒烟测试；没有 `configs/cameras.toml` 或
-`configs/local.env` 时它们自动 skip，CI 固定跑 `-m "not hardware"`。
+`scripts/test.sh` 的默认口径是 `37 collected / 2 deselected / 35 selected`：带 `hardware`
+marker 的 2 个真机冒烟用例被 `-m "not hardware"` 过滤掉，所以显示 deselected；显式
+`scripts/test.sh -m hardware` 去跑它们时，缺少 `configs/cameras.toml` 或
+`configs/local.env` 才会 skip。CI 固定跑默认命令。
+
+每个用例断言什么、失败说明什么，见
+[快速开始 · 测试与验证](docs/00_快速开始.md#测试与验证)（测试文件里每个用例的 docstring 同义）。
 
 ## 设计约定
 
