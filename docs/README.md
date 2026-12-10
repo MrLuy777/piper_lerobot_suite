@@ -20,7 +20,7 @@ scripts/check/config.sh                    # 00/03 硬件信息（先填 configs
 scripts/check/can.sh                       # 00/04 CAN 链路
 scripts/check/probe.sh                     # 01/01 冒烟
 scripts/run/record.sh --episodes 3 --seconds 20
-scripts/check/dataset.sh <root>            # 01/04 校验（通过后归档）
+scripts/run/promote.sh <root> --expect-episodes 3   # 01/04 校验 + 归档
 ```
 
 ## 脚本分工

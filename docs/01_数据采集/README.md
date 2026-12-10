@@ -11,9 +11,9 @@
 | 1 | [01_冒烟](01_冒烟.md) | `scripts/check/probe.sh` | `valid: true`、四路 Hz>0、两路 `[480,640,3]`、从臂 age≤0.2 |
 | 2 | [02_构图检查](02_构图检查.md) | 人工看画面 | 两侧 640×480 不黑不冻结、构图正确；`s` 存下样片 |
 | 3 | [03_正式采集](03_正式采集.md) | `scripts/run/record.sh` | 退出码 0；`N × 秒数 × 10` 帧 |
-| 4 | [04_校验与归档](04_校验与归档.md) | `scripts/check/dataset.sh` | 退出码 0；`episodes`/`frames`/`issues`/`annotation_count` 符合预期 |
+| 4 | [04_校验与归档](04_校验与归档.md) | `scripts/run/promote.sh` | 校验退出 0 且归档到 `PIPER_DATA_DIR` |
 
-阶段出口：`check/dataset.sh` 通过并把 root 归档到 `PIPER_DATA_DIR`。
+阶段出口：`check/dataset.sh` 通过，并用 `run/promote.sh` 归档到 `PIPER_DATA_DIR`。
 
 ## 规范与清单
 

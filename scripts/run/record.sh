@@ -280,6 +280,7 @@ else
         printf '       需要补采时重新运行 scripts/run/record.sh（会自动使用新的 s序号，不会覆盖本目录）。\n' >&2
     fi
     printf '下一步校验：scripts/check/dataset.sh %q --expect-episodes %s\n' "$ROOT" "$EPISODES"
+    printf '验收后归档：scripts/run/promote.sh %q --expect-episodes %s\n' "$ROOT" "$EPISODES"
 fi
 
 exit "$status"

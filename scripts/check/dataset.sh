@@ -104,7 +104,8 @@ set -e
 
 echo
 if ((status == 0)); then
-    say "校验通过。下一步可选：scripts/run/train_smoke.sh \"$ROOT\"（仅验证训练管线能跑通）。"
+    say "校验通过。归档：scripts/run/promote.sh \"$ROOT\"${EXPECT_EPISODES:+ --expect-episodes $EXPECT_EPISODES}"
+    say "归档后可继续：scripts/run/train_smoke.sh <root>（仅验证训练管线能跑通）。"
 elif ((status == 2)); then
     printf '[提示] 校验发现 issues（退出码 2）。先按上面的 JSON issues 修复或重采，不要直接用于训练。\n' >&2
     printf '       重采示例：scripts/run/record.sh --task "%s" --episodes %s\n' "$PIPER_TASK" "${EXPECT_EPISODES:-3}" >&2
