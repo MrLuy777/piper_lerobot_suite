@@ -17,6 +17,7 @@ dependencies = [
     "numpy",
     "pyarrow",
     "torch>=2.2.1,<2.11",
+    "torchvision>=0.21,<0.26",
 ]
 
 [project.optional-dependencies]
@@ -35,6 +36,9 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 markers = ["hardware: requires real CAN bus and cameras; skipped in CI"]
+# 装了 ROS 的机器会把 launch_testing 注册成 pytest11 插件；这里直接屏蔽，
+# 标准入口仍是 scripts/test.sh（会同时清空 PYTHONPATH 与插件自动加载）。
+addopts = "-p no:launch_testing"
 testpaths = ["tests"]
 
 [[tool.uv.index]]
@@ -44,3 +48,4 @@ explicit = true
 
 [tool.uv.sources]
 torch = { index = "pytorch-cpu" }
+torchvision = { index = "pytorch-cpu" }

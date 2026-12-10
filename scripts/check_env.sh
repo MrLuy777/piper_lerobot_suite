@@ -67,6 +67,21 @@ fail() {
 
 run_uv() { uv run --no-sync "$@"; }
 
+# 0) 环境隔离（决定后面所有检查是否有意义）
+if [[ -z "${PYTHONPATH:-}" ]]; then
+    pass "PYTHONPATH 已清空"
+else
+    fail "PYTHONPATH 非空（$PYTHONPATH）；下一步：source scripts/activate.sh（装了 ROS 的机器必须做这一步）"
+fi
+
+if [[ -z "${VIRTUAL_ENV:-}" ]]; then
+    pass "未激活外部虚拟环境"
+elif [[ "$(cd "$VIRTUAL_ENV" 2>/dev/null && pwd)" == "$REPO/.venv" ]]; then
+    pass "当前虚拟环境就是本仓 .venv"
+else
+    fail "当前激活的是外部 venv（$VIRTUAL_ENV）；下一步：deactivate 或 source scripts/activate.sh"
+fi
+
 # 1) uv
 HAVE_UV=0
 if command -v uv >/dev/null 2>&1; then
