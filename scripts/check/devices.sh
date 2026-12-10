@@ -66,12 +66,13 @@ fi
 # 2) 相机节点
 by_id=/dev/v4l/by-id
 if [[ -d "$by_id" ]]; then
-    cameras="$(find "$by_id" -maxdepth 1 -name '*-video-index0' 2>/dev/null | sort || true)"
+    cameras="$(find "$by_id" -maxdepth 1 -type l 2>/dev/null | sort || true)"
     count=$(printf '%s\n' "$cameras" | grep -c . || true)
     if ((count >= 2)); then
-        pass "相机节点 $count 条：$(printf '%s\n' "$cameras" | xargs -r -n1 basename | paste -sd',' -)"
+        pass "by-id 链接 $count 条：$(printf '%s\n' "$cameras" | xargs -r -n1 basename | paste -sd',' -)"
+        say "注意：by-id 有链接不代表都是彩色节点（可能是深度/IR/metadata）；彩色节点在下一步 03_硬件信息 按格式确认。"
     else
-        fail "相机节点只有 $count 条（需要 2 条）；下一步：插好两路相机并上电，再 ls -l /dev/v4l/by-id/"
+        fail "by-id 链接只有 $count 条（需要 2 条以上）；下一步：插好两路相机并上电，再 ls -l /dev/v4l/by-id/"
     fi
 else
     fail "$by_id 不存在；相机未插入或未上电"
