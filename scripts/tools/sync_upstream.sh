@@ -9,7 +9,7 @@ REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 # 维护者工具只对比源码，不应被本机 PIPER_* 配置干扰。
 PIPER_SKIP_LOCAL_ENV=1
 # shellcheck disable=SC1091
-source "$REPO/scripts/env.sh"
+source "$REPO/scripts/lib.sh"
 
 # 本机默认值（仅用于省去每次传参），可传参覆盖：
 #   scripts/tools/sync_upstream.sh /path/to/piper-collection

@@ -14,7 +14,7 @@
 
 ```bash
 source scripts/activate.sh && uv sync      # 00/01 软件环境
-scripts/check/software.sh                  #   验收
+scripts/check/env.sh                  #   验收
 scripts/check/devices.sh                   # 00/02 组装与上电（人工确认 4 项）
 scripts/check/config.sh                    # 00/03 硬件信息（先填 configs/）
 scripts/check/can.sh                       # 00/04 CAN 链路
@@ -30,7 +30,7 @@ scripts/check/dataset.sh <root>            # 01/04 校验（通过后归档）
 | `scripts/check/` | 验收：给出可判定的通过/失败 | 是（不改 CAN、不写数据集） |
 | `scripts/run/` | 运行：产生动作或数据 | 否（采集/训练） |
 | `scripts/tools/` | 维护：vendored 同步等 | 默认只读，`--apply` 才写 |
-| `scripts/activate.sh`、`scripts/env.sh` | 入口与公共库（`source` 用） | — |
+| `scripts/activate.sh`、`scripts/lib.sh` | 入口与公共库（`source` 用） | — |
 
 ## 用例归属
 

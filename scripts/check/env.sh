@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# scripts/check/software.sh —— 无硬件环境自检：逐条 PASS/FAIL，最后汇总退出码。
+# scripts/check/env.sh —— 无硬件环境自检：逐条 PASS/FAIL，最后汇总退出码。
 set -euo pipefail
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 # 本自检只关心工具链，与用户本机 PIPER_* 值无关；避免 local.env 语法问题干扰自检。
 PIPER_SKIP_LOCAL_ENV=1
 # shellcheck disable=SC1091
-source "$REPO/scripts/env.sh"
+source "$REPO/scripts/lib.sh"
 
 usage() {
     cat <<EOF
-用法：scripts/check/software.sh [-h|--help]
+用法：scripts/check/env.sh [-h|--help]
 
 作用：
   在不接触硬件的前提下，逐条检查 Python 版本、LeRobot 版本、MotorsBusBase、
@@ -33,8 +33,8 @@ usage() {
   1  至少一条 FAIL（按该行提示处理）
 
 示例：
-  scripts/check/software.sh
-  scripts/check/software.sh --help
+  scripts/check/env.sh
+  scripts/check/env.sh --help
 
 $(env_help)
 EOF
@@ -48,7 +48,7 @@ case "${1:-}" in
     "")
         ;;
     *)
-        die "未知参数：$1" "用 scripts/check/software.sh --help 查看用法"
+        die "未知参数：$1" "用 scripts/check/env.sh --help 查看用法"
         ;;
 esac
 
@@ -227,7 +227,7 @@ fi
 echo
 printf '汇总：PASS=%s FAIL=%s\n' "$PASSED" "$FAILED"
 if ((FAILED > 0)); then
-    printf '[错误] 环境自检未通过。按上面的“下一步”修复后重跑：scripts/check/software.sh\n' >&2
+    printf '[错误] 环境自检未通过。按上面的“下一步”修复后重跑：scripts/check/env.sh\n' >&2
     exit 1
 fi
 

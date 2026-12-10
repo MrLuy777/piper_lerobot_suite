@@ -4,7 +4,7 @@ set -euo pipefail
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 # shellcheck disable=SC1091
-source "$REPO/scripts/env.sh"
+source "$REPO/scripts/lib.sh"
 
 usage() {
     cat <<EOF
@@ -102,7 +102,7 @@ if ((OFFLINE == 1)); then
     exit 0
 fi
 
-# 相机路径/宽高/帧率由 scripts/env.sh 的 read_cameras() 解析：
+# 相机路径/宽高/帧率由 scripts/lib.sh 的 read_cameras() 解析：
 # 内部是内联的 `uv run python - <<'PY'` + tomllib，失败会给可执行的提示。
 read_cameras
 

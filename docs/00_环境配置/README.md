@@ -8,7 +8,7 @@
 
 | # | 文档 | 验收脚本 | 通过判据 |
 |---|---|---|---|
-| 1 | [01_软件环境](01_软件环境.md) | `scripts/check/software.sh` | 12 项 `PASS`（11 项工具链 + 1 项环境层用例） |
+| 1 | [01_软件环境](01_软件环境.md) | `scripts/check/env.sh` | 12 项 `PASS`（11 项工具链 + 1 项环境层用例） |
 | 2 | [02_组装与上电](02_组装与上电.md) | `scripts/check/devices.sh` | CAN 网卡存在 + 两条 `-video-index0`；人工 4 项 |
 | 3 | [03_硬件信息](03_硬件信息.md) | `scripts/check/config.sh` | 两份配置 `PASS` + 配置层 4 条用例全绿 |
 | 4 | [04_CAN链路](04_CAN链路.md) | `scripts/check/can.sh` | `state UP`、`bitrate 1000000`、`ERROR-ACTIVE` |

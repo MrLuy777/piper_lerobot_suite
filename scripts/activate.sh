@@ -10,7 +10,7 @@
 #   2. 若当前激活的是**别的** venv（例如另一个项目），把它从 PATH 移除并取消 VIRTUAL_ENV，
 #      避免 uv 报 "does not match the project environment" 或误用旧 venv 的解释器；
 #   3. 关闭 pytest 的第三方插件自动加载（本仓测试不需要任何外部 pytest 插件）；
-#   4. 把本仓 .venv/bin 前置到 PATH，并加载 scripts/env.sh 的 PIPER_* 变量与工具函数。
+#   4. 把本仓 .venv/bin 前置到 PATH，并加载 scripts/lib.sh 的 PIPER_* 变量与工具函数。
 #
 # 退出时不会自动恢复原环境；开新 shell 即恢复。
 
@@ -48,13 +48,13 @@ esac
 
 # 5) 加载项目变量与工具函数
 # shellcheck disable=SC1091
-source "$_REPO/scripts/env.sh"
+source "$_REPO/scripts/lib.sh"
 
 # 6) 状态提示
 if [[ -x "$_REPO/.venv/bin/python" ]]; then
     echo "[env] repo=$_REPO"
     echo "[env] python=$("$_REPO/.venv/bin/python" -V 2>&1)  lerobot=$("$_REPO/.venv/bin/python" -c 'import lerobot; print(lerobot.__version__)' 2>/dev/null || echo '未安装')"
-    echo "[env] 就绪。下一步：scripts/check/software.sh  或  scripts/check/config.sh"
+    echo "[env] 就绪。下一步：scripts/check/env.sh  或  scripts/check/config.sh"
 else
     echo "[env] repo=$_REPO"
     echo "[env] 尚未创建 .venv。下一步：uv sync" >&2

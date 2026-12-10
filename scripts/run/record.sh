@@ -4,7 +4,7 @@ set -euo pipefail
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 # shellcheck disable=SC1091
-source "$REPO/scripts/env.sh"
+source "$REPO/scripts/lib.sh"
 
 usage() {
     cat <<EOF
@@ -181,7 +181,7 @@ done
 
 # ── 自动生成 root 与 repo-id ───────────────────────────────────────────────
 
-# 相机路径/宽高/帧率由 scripts/env.sh 的 read_cameras() 解析：
+# 相机路径/宽高/帧率由 scripts/lib.sh 的 read_cameras() 解析：
 # 内部是内联的 `uv run python - <<'PY'` + tomllib。
 # dry-run 不打开相机，设备节点暂时不在也允许先把命令打印出来。
 if ((DRY_RUN == 1)); then

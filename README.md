@@ -19,7 +19,7 @@ Piper 主从机械臂 × [LeRobot](https://github.com/huggingface/lerobot) 的�
 | --- | --- | --- |
 | 只读数据采集（主臂目标 + 从臂反馈 + 双相机） | ✅ 可用 | [`scripts/run/record.sh`](scripts/run/record.sh) |
 | 数据集完整性校验 | ✅ 可用 | [`scripts/check/dataset.sh`](scripts/check/dataset.sh) |
-| 无硬件环境自检 / CI | ✅ 可用 | [`scripts/check/software.sh`](scripts/check/software.sh) |
+| 无硬件环境自检 / CI | ✅ 可用 | [`scripts/check/env.sh`](scripts/check/env.sh) |
 | 训练链路验证（ACT smoke） | 🧪 冒烟 | [`scripts/run/train_smoke.sh`](scripts/run/train_smoke.sh) |
 | 实机推理 / 回放（边测） | ⏳ 规划中 | 见 [03_模型推理](docs/03_模型推理/README.md) |
 | 双 CAN 上的 LeRobot 原生 `teleoperate`/`record` | ⏳ 待硬件验证 | 需要第二块 CAN 适配器 |
@@ -60,12 +60,12 @@ Piper 主从机械臂 × [LeRobot](https://github.com/huggingface/lerobot) 的�
 ```bash
 source scripts/activate.sh   # 进入项目环境：清空 PYTHONPATH、取消外部 venv、隔离 pytest 插件
 uv sync
-scripts/check/software.sh
+scripts/check/env.sh
 uv run piper-collect --help
 ```
 
 `scripts/activate.sh` 是本仓唯一的“环境入口”。装了 ROS 或同时开着别的 venv 的机器，
-不 source 它就容易出现“插件被误加载 / 解释器用错”的问题；`scripts/check/software.sh`
+不 source 它就容易出现“插件被误加载 / 解释器用错”的问题；`scripts/check/env.sh`
 会把这一步列为单独一项检查。
 
 `uv sync` 按 `.python-version` 使用 Python 3.11，安装 `lerobot==0.4.4`、
@@ -73,9 +73,9 @@ uv run piper-collect --help
 （`src/` 布局，包名 `piper-tasks`）。三条命令都不需要 CAN 与相机。
 
 验收全部由 `scripts/check/*.sh` 承担，没有单独的“跑全部测试”脚本：45 个离线用例按步骤
-分散在 `check/software.sh`（环境）、`check/config.sh`（配置）、`check/probe.sh`（同步与报告）、
+分散在 `check/env.sh`（环境）、`check/config.sh`（配置）、`check/probe.sh`（同步与报告）、
 `check/record.sh`（采集器与时序）、`check/dataset.sh`（schema 与校验）里。需要全量回归时按顺序
-串起来跑：`for s in scripts/check/software.sh scripts/check/config.sh; do "$s"; done` 等，
+串起来跑：`for s in scripts/check/env.sh scripts/check/config.sh; do "$s"; done` 等，
 或用 `pytest`（`tests/` 全部用例，结论与逐步验收一致）。
 
 真机验证走 `check/can.sh` → `check/probe.sh` → `run/record.sh` → `check/dataset.sh`，

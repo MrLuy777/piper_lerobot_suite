@@ -40,7 +40,7 @@ bash scripts/tools/sync_upstream.sh ../piper-collection --apply
 git diff -- src/piper_collect tests
 
 # 5. 跑回归测试（不需要硬件）
-scripts/check/software.sh
+scripts/check/env.sh
 ```
 
 `../piper-collection` 换成上游仓库根；省略参数时用脚本内置的本机默认值。

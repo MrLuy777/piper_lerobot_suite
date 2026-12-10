@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scripts/env.sh —— 被 scripts/*.sh source 的公共环境与工具函数。
+# scripts/lib.sh —— 被 scripts/*.sh source 的公共环境与工具函数。
 #
 # 不要直接执行本文件。它负责：
 #   - 推导仓库根 REPO（不写死绝对路径）
@@ -9,7 +9,7 @@
 #
 # 覆盖优先级：命令行参数 > configs/local.env > 本文件内置默认值。
 # 说明：本文件通常被 scripts/*.sh source；调用者已 set -euo pipefail，这里保持一致，
-# 保证直接执行 `scripts/env.sh --help` 时也不会静默吞错。
+# 保证直接执行 `scripts/lib.sh --help` 时也不会静默吞错。
 set -euo pipefail
 
 # 仓库根：当前文件所在目录的上一级。脚本可在任意目录执行。
@@ -69,7 +69,7 @@ PIPER_EPISODE_SECONDS="${PIPER_EPISODE_SECONDS:-20}"
 PIPER_CAPTURES_DIR="${PIPER_CAPTURES_DIR:-$REPO/captures}"
 
 # 本机配置（可选）：存在则覆盖上面的默认值。
-# PIPER_SKIP_LOCAL_ENV=1 时跳过（scripts/check/software.sh 用它做与本机配置无关的自检）。
+# PIPER_SKIP_LOCAL_ENV=1 时跳过（scripts/check/env.sh 用它做与本机配置无关的自检）。
 if [[ "${PIPER_SKIP_LOCAL_ENV:-0}" != "1" && -f "$REPO/configs/local.env" ]]; then
     if ! source "$REPO/configs/local.env"; then
         printf '[错误] configs/local.env 无法被 shell 解析。\n' >&2
@@ -344,7 +344,7 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
         env_help
         exit 0
     fi
-    printf '[提示] scripts/env.sh 由 scripts/*.sh source，不要直接执行。\n' >&2
+    printf '[提示] scripts/lib.sh 由 scripts/*.sh source，不要直接执行。\n' >&2
     printf '       想看配置说明请运行：%s -h\n' "$0" >&2
     exit 1
 fi

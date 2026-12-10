@@ -4,7 +4,7 @@ set -euo pipefail
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 # shellcheck disable=SC1091
-source "$REPO/scripts/env.sh"
+source "$REPO/scripts/lib.sh"
 
 usage() {
     cat <<EOF
