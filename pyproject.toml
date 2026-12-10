@@ -35,9 +35,8 @@ piper-check = "piper_collect.check:main"
 where = ["src"]
 
 [tool.pytest.ini_options]
-markers = ["hardware: requires real CAN bus and cameras; skipped in CI"]
 # 装了 ROS 的机器会把 launch_testing 注册成 pytest11 插件；这里直接屏蔽，
-# 标准入口仍是 scripts/test.sh（会同时清空 PYTHONPATH 与插件自动加载）。
+# 验收统一走 scripts/check/*.sh（会同时清空 PYTHONPATH 与插件自动加载）。
 addopts = "-p no:launch_testing"
 testpaths = ["tests"]
 

@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# scripts/40_train_smoke.sh —— 用极短步数在 CPU 上跑一次 ACT 训练，只验证数据/管线能走通。
+# scripts/run/train_smoke.sh —— 用极短步数在 CPU 上跑一次 ACT 训练，只验证数据/管线能走通。
 set -euo pipefail
 
-REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 # shellcheck disable=SC1091
 source "$REPO/scripts/env.sh"
 
 usage() {
     cat <<EOF
-用法：scripts/40_train_smoke.sh <数据集根> [选项]
+用法：scripts/run/train_smoke.sh <数据集根> [选项]
 
 作用：
   用 lerobot-train 在 CPU 上跑一个极短的 ACT smoke（默认 20 步）。
@@ -16,7 +16,7 @@ usage() {
   不代表策略有效，也不能用来评价抓取成功率。
 
 参数：
-  <数据集根>            必填；通常就是 scripts/30_verify.sh 校验通过的那个 root；相对路径按仓库根解析
+  <数据集根>            必填；通常就是 scripts/check/dataset.sh 校验通过的那个 root；相对路径按仓库根解析
   --steps <N>           smoke 步数，默认 20；必须是正整数
   --device <设备>       训练设备，默认 cpu；没有 CUDA 时不要改成 cuda
   --repo-id <id>        数据集 repo id，默认 local/smoke_<数据集目录名>
@@ -41,8 +41,8 @@ $(env_help)
   其它  lerobot-train 的原始退出码，原样透传
 
 示例：
-  scripts/40_train_smoke.sh captures/20261210_1530_pickcube_s1
-  scripts/40_train_smoke.sh captures/20261210_1530_pickcube_s1 --steps 5 --device cpu
+  scripts/run/train_smoke.sh captures/20261210_1530_pickcube_s1
+  scripts/run/train_smoke.sh captures/20261210_1530_pickcube_s1 --steps 5 --device cpu
 EOF
 }
 
@@ -99,10 +99,10 @@ while (($# > 0)); do
             break
             ;;
         -*)
-            die "未知参数：$1" "用 scripts/40_train_smoke.sh --help 查看用法"
+            die "未知参数：$1" "用 scripts/run/train_smoke.sh --help 查看用法"
             ;;
         *)
-            [[ -z "$DATASET_ROOT" ]] || die "只能指定一个数据集根，多余参数：$1" "用 scripts/40_train_smoke.sh --help 查看用法"
+            [[ -z "$DATASET_ROOT" ]] || die "只能指定一个数据集根，多余参数：$1" "用 scripts/run/train_smoke.sh --help 查看用法"
             DATASET_ROOT="$1"
             shift
             ;;
@@ -114,12 +114,12 @@ if [[ -z "$DATASET_ROOT" && $# -gt 0 ]]; then
     shift
 fi
 
-[[ -n "$DATASET_ROOT" ]] || die "缺少必填参数：<数据集根>" "先运行 scripts/30_verify.sh <root> 校验，再用同一个 root 训练。" "示例：scripts/40_train_smoke.sh captures/20261210_1530_pickcube_s1"
+[[ -n "$DATASET_ROOT" ]] || die "缺少必填参数：<数据集根>" "先运行 scripts/check/dataset.sh <root> 校验，再用同一个 root 训练。" "示例：scripts/run/train_smoke.sh captures/20261210_1530_pickcube_s1"
 # 相对路径按仓库根解析（脚本可在任意目录执行，不依赖当前 cwd）。
 [[ "$DATASET_ROOT" == /* ]] || DATASET_ROOT="$REPO/${DATASET_ROOT#./}"
-[[ $# -eq 0 ]] || die "多余参数：$*" "用 scripts/40_train_smoke.sh --help 查看用法"
+[[ $# -eq 0 ]] || die "多余参数：$*" "用 scripts/run/train_smoke.sh --help 查看用法"
 [[ -d "$DATASET_ROOT" ]] || die "数据集根不存在或不是目录：$DATASET_ROOT" "确认路径正确；已有采集可用：ls -1 \"$PIPER_CAPTURES_DIR\""
-[[ -d "$DATASET_ROOT/meta" ]] || die "看起来不是 LeRobot 数据集根（缺少 meta/）：$DATASET_ROOT" "先运行 scripts/30_verify.sh \"$DATASET_ROOT\"，确认它是由 20_record.sh 生成的。"
+[[ -d "$DATASET_ROOT/meta" ]] || die "看起来不是 LeRobot 数据集根（缺少 meta/）：$DATASET_ROOT" "先运行 scripts/check/dataset.sh \"$DATASET_ROOT\"，确认它是由 scripts/run/record.sh 生成的。"
 [[ "$STEPS" =~ ^[1-9][0-9]*$ ]] || die "--steps 必须是正整数，当前为：$STEPS" "示例：--steps 20"
 [[ -n "$DEVICE" ]] || die "--device 不能为空。" "示例：--device cpu"
 
@@ -186,7 +186,7 @@ if ((status == 0)); then
     say "这只证明管线能跑通；策略效果请另外做完整训练与实机评测。"
 else
     printf '[错误] smoke 失败，退出码 %s。\n' "$status" >&2
-    printf '       先确认数据集已通过校验：scripts/30_verify.sh %q --expect-episodes <N>\n' "$DATASET_ROOT" >&2
+    printf '       先确认数据集已通过校验：scripts/check/dataset.sh %q --expect-episodes <N>\n' "$DATASET_ROOT" >&2
     printf '       若提示缺少模块/命令：在仓库根运行 uv sync 后重试。\n' >&2
     printf '       若显存/内存不足：保持 --device cpu 并降低 --steps、--batch_size（脚本内 batch_size=2 固定）。\n' >&2
 fi

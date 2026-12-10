@@ -54,7 +54,7 @@ source "$_REPO/scripts/env.sh"
 if [[ -x "$_REPO/.venv/bin/python" ]]; then
     echo "[env] repo=$_REPO"
     echo "[env] python=$("$_REPO/.venv/bin/python" -V 2>&1)  lerobot=$("$_REPO/.venv/bin/python" -c 'import lerobot; print(lerobot.__version__)' 2>/dev/null || echo '未安装')"
-    echo "[env] 就绪。下一步：scripts/test.sh  或  scripts/00_setup.sh"
+    echo "[env] 就绪。下一步：scripts/check/software.sh  或  scripts/check/config.sh"
 else
     echo "[env] repo=$_REPO"
     echo "[env] 尚未创建 .venv。下一步：uv sync" >&2

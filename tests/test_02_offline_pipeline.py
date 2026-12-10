@@ -5,7 +5,7 @@
 - ``action_*`` 可以很旧（leader 保持不动），只要时间戳 > 0 就通过；
 - ``state_*`` 超过 200ms 报 ``stale stream``；时间戳为 0 报 ``missing stream``。
 
-失败说明同步规则被放宽或收紧；逐条判定见 docs/00_快速开始.md 的「测试与验证」。
+失败说明同步规则被放宽或收紧；逐条判定见 docs/01_数据采集/01_冒烟.md 的「验收」。
 """
 
 import numpy as np

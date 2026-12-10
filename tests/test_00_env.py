@@ -1,7 +1,7 @@
 """无硬件环境自检：Python、lerobot、插件注册、vendored 包来源、piper_sdk。
 
 这些断言对应技术约束，任何一条失败都说明环境装错了，而不是代码逻辑错。
-逐条判定与失败排查见 docs/00_快速开始.md 的「测试与验证」。
+逐条判定与失败排查见 docs/00_环境配置/01_软件环境.md 的「验收」。
 """
 
 import importlib.metadata

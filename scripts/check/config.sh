@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# scripts/00_setup.sh —— 环境与配置自检（只检查、只提示，不创建环境、不碰硬件）。
+# scripts/check/config.sh —— 环境与配置自检（只检查、只提示，不创建环境、不碰硬件）。
 set -euo pipefail
 
-REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 # shellcheck disable=SC1091
 source "$REPO/scripts/env.sh"
 
 usage() {
     cat <<EOF
-用法：scripts/00_setup.sh [-h|--help]
+用法：scripts/check/config.sh [-h|--help]
 
 作用：
   检查 uv、仓库 .venv、configs/local.env、configs/cameras.toml 是否就绪，
@@ -29,8 +29,8 @@ usage() {
   1  uv 或 .venv 缺失（先修环境，脚本不会代建）
 
 示例：
-  scripts/00_setup.sh
-  scripts/00_setup.sh --help
+  scripts/check/config.sh
+  scripts/check/config.sh --help
 
 $(env_help)
 EOF
@@ -44,7 +44,7 @@ case "${1:-}" in
     "")
         ;;
     *)
-        die "未知参数：$1" "用 scripts/00_setup.sh --help 查看用法"
+        die "未知参数：$1" "用 scripts/check/config.sh --help 查看用法"
         ;;
 esac
 
@@ -113,16 +113,27 @@ else
     info "piper-collect 尚不可用；先完成上面的 uv sync 再重跑本脚本。"
 fi
 
+# 6) 配置层用例（configs/*.example 的 schema，不依赖本机配置）
+if command -v uv >/dev/null 2>&1 && [[ -x "$REPO/.venv/bin/python" ]]; then
+    say "运行配置层用例：tests/test_03_config.py"
+    if run_pytest -q tests/test_03_config.py; then
+        say "配置层用例通过：tests/test_03_config.py"
+    else
+        printf '[错误] 配置层用例未通过；先按上面的 pytest 输出修 schema。\n' >&2
+        exit 1
+    fi
+fi
+
 echo
 if ((FAILED > 0)); then
-    say "环境自检未通过：$FAILED 项需要处理。按上面的“下一步”修复后重跑 scripts/00_setup.sh。"
+    say "环境自检未通过：$FAILED 项需要处理。按上面的“下一步”修复后重跑 scripts/check/config.sh。"
     exit 1
 fi
 
 if ((PENDING > 0)); then
     say "uv 与 .venv 已就绪；还有 $PENDING 项配置待补齐（见上面的 TODO）。"
-    say "按 cp 命令复制并填写后，重跑 scripts/00_setup.sh 确认，再进入 scripts/10_probe.sh。"
+    say "按 cp 命令复制并填写后，重跑 scripts/check/config.sh 确认，再进入 scripts/check/probe.sh。"
     exit 0
 fi
 
-say "自检通过。下一步：scripts/10_probe.sh（会提示你带动主臂和夹爪，然后做 3 秒只读 probe）。"
+say "自检通过。下一步：scripts/check/probe.sh（会提示你带动主臂和夹爪，然后做 3 秒只读 probe）。"

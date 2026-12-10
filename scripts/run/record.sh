@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# scripts/20_record.sh —— 采集示范数据：自动生成 root / repo-id / goal-sequence 并确认后执行。
+# scripts/run/record.sh —— 采集示范数据：自动生成 root / repo-id / goal-sequence 并确认后执行。
 set -euo pipefail
 
-REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 # shellcheck disable=SC1091
 source "$REPO/scripts/env.sh"
 
 usage() {
     cat <<EOF
-用法：scripts/20_record.sh [选项]
+用法：scripts/run/record.sh [选项]
 
 作用：
   按 configs/tasks.yaml 解析任务与 region，自动生成数据集根、repo-id 和
@@ -43,9 +43,9 @@ $(env_help)
   其它  piper-collect 的原始退出码，原样透传
 
 示例：
-  scripts/20_record.sh --task pickcube --episodes 3
-  scripts/20_record.sh --episodes 10 --seconds 30 --preview
-  scripts/20_record.sh --task pickcube --episodes 2 --region-list left,right --dry-run
+  scripts/run/record.sh --task pickcube --episodes 3
+  scripts/run/record.sh --episodes 10 --seconds 30 --preview
+  scripts/run/record.sh --task pickcube --episodes 2 --region-list left,right --dry-run
 EOF
 }
 
@@ -64,7 +64,7 @@ while (($# > 0)); do
             exit 0
             ;;
         --task)
-            [[ $# -ge 2 ]] || die "--task 需要一个任务名" "用 scripts/20_record.sh --help 查看用法"
+            [[ $# -ge 2 ]] || die "--task 需要一个任务名" "用 scripts/run/record.sh --help 查看用法"
             TASK="$2"
             shift 2
             ;;
@@ -73,7 +73,7 @@ while (($# > 0)); do
             shift
             ;;
         --episodes)
-            [[ $# -ge 2 ]] || die "--episodes 需要一个正整数" "用 scripts/20_record.sh --help 查看用法"
+            [[ $# -ge 2 ]] || die "--episodes 需要一个正整数" "用 scripts/run/record.sh --help 查看用法"
             EPISODES="$2"
             shift 2
             ;;
@@ -82,7 +82,7 @@ while (($# > 0)); do
             shift
             ;;
         --seconds)
-            [[ $# -ge 2 ]] || die "--seconds 需要一个秒数" "用 scripts/20_record.sh --help 查看用法"
+            [[ $# -ge 2 ]] || die "--seconds 需要一个秒数" "用 scripts/run/record.sh --help 查看用法"
             SECONDS_PER_EPISODE="$2"
             shift 2
             ;;
@@ -117,7 +117,7 @@ while (($# > 0)); do
             shift
             ;;
         *)
-            die "未知参数：$1" "用 scripts/20_record.sh --help 查看用法"
+            die "未知参数：$1" "用 scripts/run/record.sh --help 查看用法"
             ;;
     esac
 done
@@ -277,9 +277,9 @@ else
         say "采集完成：$EPISODES 集已写入 $ROOT"
     else
         printf '[提示] 采集提前结束，退出码 %s；已保存的集数可能少于 %s。\n' "$status" "$EPISODES" >&2
-        printf '       需要补采时重新运行 scripts/20_record.sh（会自动使用新的 s序号，不会覆盖本目录）。\n' >&2
+        printf '       需要补采时重新运行 scripts/run/record.sh（会自动使用新的 s序号，不会覆盖本目录）。\n' >&2
     fi
-    printf '下一步校验：scripts/30_verify.sh %q --expect-episodes %s\n' "$ROOT" "$EPISODES"
+    printf '下一步校验：scripts/check/dataset.sh %q --expect-episodes %s\n' "$ROOT" "$EPISODES"
 fi
 
 exit "$status"

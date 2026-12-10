@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# scripts/check_env.sh —— 无硬件环境自检：逐条 PASS/FAIL，最后汇总退出码。
+# scripts/check/software.sh —— 无硬件环境自检：逐条 PASS/FAIL，最后汇总退出码。
 set -euo pipefail
 
-REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 # 本自检只关心工具链，与用户本机 PIPER_* 值无关；避免 local.env 语法问题干扰自检。
 PIPER_SKIP_LOCAL_ENV=1
 # shellcheck disable=SC1091
@@ -10,7 +10,7 @@ source "$REPO/scripts/env.sh"
 
 usage() {
     cat <<EOF
-用法：scripts/check_env.sh [-h|--help]
+用法：scripts/check/software.sh [-h|--help]
 
 作用：
   在不接触硬件的前提下，逐条检查 Python 版本、LeRobot 版本、MotorsBusBase、
@@ -33,8 +33,8 @@ usage() {
   1  至少一条 FAIL（按该行提示处理）
 
 示例：
-  scripts/check_env.sh
-  scripts/check_env.sh --help
+  scripts/check/software.sh
+  scripts/check/software.sh --help
 
 $(env_help)
 EOF
@@ -48,7 +48,7 @@ case "${1:-}" in
     "")
         ;;
     *)
-        die "未知参数：$1" "用 scripts/check_env.sh --help 查看用法"
+        die "未知参数：$1" "用 scripts/check/software.sh --help 查看用法"
         ;;
 esac
 
@@ -214,11 +214,21 @@ else
     fail "CLI 检查跳过：缺少 uv 或 .venv；先 uv sync"
 fi
 
+# 9) 环境层用例（tests/test_00_env.py）
+if ((CAN_RUN == 1)); then
+    say "运行环境层用例：tests/test_00_env.py"
+    if run_pytest -q tests/test_00_env.py; then
+        pass "环境层用例通过：tests/test_00_env.py"
+    else
+        fail "环境层用例未通过；先按上面的 pytest 输出修复环境"
+    fi
+fi
+
 echo
 printf '汇总：PASS=%s FAIL=%s\n' "$PASSED" "$FAILED"
 if ((FAILED > 0)); then
-    printf '[错误] 环境自检未通过。按上面的“下一步”修复后重跑：scripts/check_env.sh\n' >&2
+    printf '[错误] 环境自检未通过。按上面的“下一步”修复后重跑：scripts/check/software.sh\n' >&2
     exit 1
 fi
 
-say "环境自检全部通过。硬件相关检查请用 scripts/10_probe.sh（需在硬件现场运行）。"
+say "环境自检全部通过。硬件相关检查请用 scripts/check/probe.sh（需在硬件现场运行）。"

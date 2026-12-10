@@ -1,23 +1,23 @@
 #!/usr/bin/env bash
-# scripts/sync_upstream.sh —— 维护者用：对比本仓 vendored piper_collect 与上游。
+# scripts/tools/sync_upstream.sh —— 维护者用：对比本仓 vendored piper_collect 与上游。
 #
 # 默认只读：用 diff -ru 把差异打到 stdout，不修改任何文件。
 # 加 --apply 才逐字复制上游源码/测试，并补回本仓 __init__.py 的三行版本常量。
 set -euo pipefail
 
-REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 # 维护者工具只对比源码，不应被本机 PIPER_* 配置干扰。
 PIPER_SKIP_LOCAL_ENV=1
 # shellcheck disable=SC1091
 source "$REPO/scripts/env.sh"
 
 # 本机默认值（仅用于省去每次传参），可传参覆盖：
-#   scripts/sync_upstream.sh /path/to/piper-collection
+#   scripts/tools/sync_upstream.sh /path/to/piper-collection
 DEFAULT_UPSTREAM="/data/aaa_yz261209_tmp/piper_task_261209/data/piper-collection"
 
 usage() {
     cat <<EOF
-用法：scripts/sync_upstream.sh [上游目录] [--apply] [-h|--help]
+用法：scripts/tools/sync_upstream.sh [上游目录] [--apply] [-h|--help]
 
 作用：
   默认（只读）：用 diff -ru 对比本仓 src/piper_collect 与 <上游>/piper_collect，
@@ -39,9 +39,9 @@ usage() {
   复制完成后会提示更新 VENDOR.md 的本地改动表，并跑回归测试。
 
 示例：
-  scripts/sync_upstream.sh
-  scripts/sync_upstream.sh /path/to/piper-collection
-  scripts/sync_upstream.sh /path/to/piper-collection --apply
+  scripts/tools/sync_upstream.sh
+  scripts/tools/sync_upstream.sh /path/to/piper-collection
+  scripts/tools/sync_upstream.sh /path/to/piper-collection --apply
 
 $(env_help)
 EOF
@@ -65,10 +65,10 @@ while (($# > 0)); do
             break
             ;;
         -*)
-            die "未知参数：$1" "用 scripts/sync_upstream.sh --help 查看用法"
+            die "未知参数：$1" "用 scripts/tools/sync_upstream.sh --help 查看用法"
             ;;
         *)
-            [[ -z "$UPSTREAM" ]] || die "只能指定一个上游目录，多余参数：$1" "用 scripts/sync_upstream.sh --help 查看用法"
+            [[ -z "$UPSTREAM" ]] || die "只能指定一个上游目录，多余参数：$1" "用 scripts/tools/sync_upstream.sh --help 查看用法"
             UPSTREAM="$1"
             shift
             ;;
@@ -79,7 +79,7 @@ if [[ -z "$UPSTREAM" && $# -gt 0 ]]; then
     UPSTREAM="$1"
     shift
 fi
-[[ $# -eq 0 ]] || die "多余参数：$*" "用 scripts/sync_upstream.sh --help 查看用法"
+[[ $# -eq 0 ]] || die "多余参数：$*" "用 scripts/tools/sync_upstream.sh --help 查看用法"
 [[ -n "$UPSTREAM" ]] || UPSTREAM="$DEFAULT_UPSTREAM"
 
 # 允许用户直接指到 .../piper_collect，而不是仓库根。
@@ -117,7 +117,7 @@ if ((APPLY == 0)); then
     elif ((status == 1)); then
         printf '\n发现差异（diff 退出码 1）。以上只是审计输出，未修改任何文件。\n' >&2
         printf '采纳后请更新 VENDOR.md 的本地改动表，并跑回归测试。\n' >&2
-        printf '确认要采纳时运行：scripts/sync_upstream.sh %q --apply\n' "$UPSTREAM" >&2
+        printf '确认要采纳时运行：scripts/tools/sync_upstream.sh %q --apply\n' "$UPSTREAM" >&2
         exit 0
     else
         printf '\n[错误] diff 执行失败，退出码 %s。检查上游路径权限后重试。\n' "$status" >&2

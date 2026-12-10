@@ -1,7 +1,7 @@
 """无硬件 schema 测试：固定 LeRobot 数据集的字段、维度与 dtype。
 
 任何一条失败都说明 `src/piper_collect/dataset.py` 的对外契约被改了，已采数据与新数据
-会不兼容。逐条判定见 docs/00_快速开始.md 的「测试与验证」。
+会不兼容。逐条判定见 docs/01_数据采集/04_校验与归档.md 的「验收」。
 """
 
 from piper_collect.dataset import ARM_NAMES, build_features

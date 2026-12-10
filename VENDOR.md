@@ -29,18 +29,18 @@
 
 ```bash
 # 1. 只读比对（默认；逐文件 diff 输出到 stdout）
-bash scripts/sync_upstream.sh ../piper-collection
+bash scripts/tools/sync_upstream.sh ../piper-collection
 
 # 2. 审核输出，确认没有意外改动（尤其 cli.py / core.py 的时序规则）
 
 # 3. 采纳：逐字覆盖 7 个源文件与 2 个测试，并补回 __init__.py 的三行常量
-bash scripts/sync_upstream.sh ../piper-collection --apply
+bash scripts/tools/sync_upstream.sh ../piper-collection --apply
 
 # 4. 再 diff 一次，更新本表：上游版本、vendored 日期、改动范围
 git diff -- src/piper_collect tests
 
 # 5. 跑回归测试（不需要硬件）
-scripts/test.sh
+scripts/check/software.sh
 ```
 
 `../piper-collection` 换成上游仓库根；省略参数时用脚本内置的本机默认值。

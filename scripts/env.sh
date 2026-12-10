@@ -69,7 +69,7 @@ PIPER_EPISODE_SECONDS="${PIPER_EPISODE_SECONDS:-20}"
 PIPER_CAPTURES_DIR="${PIPER_CAPTURES_DIR:-$REPO/captures}"
 
 # 本机配置（可选）：存在则覆盖上面的默认值。
-# PIPER_SKIP_LOCAL_ENV=1 时跳过（scripts/check_env.sh 用它做与本机配置无关的自检）。
+# PIPER_SKIP_LOCAL_ENV=1 时跳过（scripts/check/software.sh 用它做与本机配置无关的自检）。
 if [[ "${PIPER_SKIP_LOCAL_ENV:-0}" != "1" && -f "$REPO/configs/local.env" ]]; then
     if ! source "$REPO/configs/local.env"; then
         printf '[错误] configs/local.env 无法被 shell 解析。\n' >&2
@@ -304,6 +304,15 @@ PY
 
     eval "$out"
     export TASK_NAME TASK_DESCRIPTION TASK_EPISODE_SECONDS TASK_REGIONS_CSV TASK_NOTES
+}
+
+# ── 测试 ───────────────────────────────────────────────────────────────────
+
+# run_pytest：在隔离环境里跑 pytest（清空 PYTHONPATH、关闭插件自动加载）。
+# 供 scripts/check/*.sh 调用；不要在仓库外直接使用。
+run_pytest() {
+    env -u PYTHONPATH PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 \
+        uv run --no-sync pytest "$@"
 }
 
 # ── 帮助 ───────────────────────────────────────────────────────────────────
