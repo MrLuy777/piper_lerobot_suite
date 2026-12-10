@@ -1,0 +1,71 @@
+# 相机配置示例（入库文件，不含真实设备序列号以外的秘密）
+#
+# 使用方法：
+#   1. 复制本文件：cp configs/cameras.example.toml configs/cameras.toml
+#   2. 打开 configs/cameras.toml，把下面两段的 path 改成你机器上的实际设备节点。
+#   3. configs/cameras.toml 已被 .gitignore 忽略，不会把本机设备名提交进仓库。
+#
+# 先列出稳定的 by-id 路径（不要直接猜 /dev/videoN）：
+#   ls -l /dev/v4l/by-id/
+# 再用 v4l2-ctl 确认节点真的能出图：
+#   v4l2-ctl -d /dev/videoN --list-formats-ext
+# 只有 "Type: Video Capture" 而没有 "Size/Interval" 的节点是 metadata 节点，
+# 它不能取图，填进 path 会让 probe/record 在打开相机时失败。
+#
+# 两个相机的 width/height/fps 必须完全一致：采集器只有一组
+# --width/--height/--camera-fps 参数，两个相机走同一套取图参数。
+# 这里的 fps 是“相机取图帧率”（传给 --camera-fps），不是数据集采样率；
+# 数据集采样率由 configs/local.env 的 PIPER_FPS 控制（默认 10）。
+
+[external]
+# 是什么：桌面外侧相机（拍整个工作区）的设备节点。
+# 怎么获取：ls -l /dev/v4l/by-id/，选 usb-UGREEN...-video-index0 这类稳定软链；
+#           再用 v4l2-ctl -d <节点> --list-formats-ext 确认有 Size/Interval。
+# 填错会怎样：路径不存在时脚本立即报错；指向 metadata 节点时 probe 会打不开相机；
+#           指向 USB 摄像头但被其它程序占用时，probe/record 会打开失败。
+# 注意：下面的序列号只是示例，必须用你机器上 ls 出来的完整软链替换。
+path = "/dev/v4l/by-id/usb-UGREEN_Camera_2K_UGREEN_Camera_2K_SN0001-video-index0"
+
+# 是什么：相机请求的取图宽度（像素），会传给 piper-collect 的 --width。
+# 怎么获取：v4l2-ctl -d <节点> --list-formats-ext 的 Size: Discrete 行，
+#           例如 640x480；选一个相机确实支持的组合。
+# 填错会怎样：相机打不开或自动改分辨率，probe 报错/图像尺寸与配置不符；
+#           两个相机宽度不一致时脚本会直接拒绝运行。
+width = 640
+
+# 是什么：相机请求的取图高度（像素），会传给 --height。
+# 怎么获取：同上，与 width 成对出现，例如 640x480。
+# 填错会怎样：相机打不开或改分辨率；与 wrist 高度不一致时脚本拒绝运行。
+height = 480
+
+# 是什么：相机取图帧率，会传给 --camera-fps（不是数据集采样率）。
+# 怎么获取：v4l2-ctl -d <节点> --list-formats-ext 的 Interval 行，例如 30.000 fps。
+# 填错会怎样：相机可能拒绝该帧率而打开失败；两个相机 fps 不一致时脚本拒绝运行。
+#           数据集采样率请改 configs/local.env 的 PIPER_FPS。
+fps = 30
+
+[wrist]
+# 是什么：手腕相机（装在夹爪/小臂上）的设备节点。
+# 怎么获取：ls -l /dev/v4l/by-id/，选 usb-Intel_R__RealSense...-video-index0 这类稳定软链；
+#           再用 v4l2-ctl -d <节点> --list-formats-ext 确认有 Size/Interval。
+# 填错会怎样：路径不存在时脚本立即报错；填到 metadata 节点则 probe 打不开相机；
+#           填错成 external 的节点会导致两个相机重复、采集失败。
+# 注意：RealSense 的 /dev/videoN 重插后会变，优先使用 by-id 路径。
+# 下面这条来自本机 50_datasets/pickcube/20261209_s1 的实际记录，可作对照；
+# 换机器/换相机后必须用 ls -l /dev/v4l/by-id/ 重新确认。
+path = "/dev/v4l/by-id/usb-Intel_R__RealSense_TM__Depth_Camera_435i_Intel_R__RealSense_TM__Depth_Camera_435i-video-index0"
+
+# 是什么：腕部相机取图宽度，会传给 --width。
+# 怎么获取：v4l2-ctl -d <腕部节点> --list-formats-ext，选支持的 640x480 等模式。
+# 填错会怎样：打不开相机或分辨率被改；与 external 不一致时脚本拒绝运行。
+width = 640
+
+# 是什么：腕部相机取图高度，会传给 --height。
+# 怎么获取：同上，与 width 成对。
+# 填错会怎样：打不开相机或分辨率被改；与 external 不一致时脚本拒绝运行。
+height = 480
+
+# 是什么：腕部相机取图帧率，会传给 --camera-fps。
+# 怎么获取：v4l2-ctl -d <腕部节点> --list-formats-ext 的 Interval 行。
+# 填错会怎样：相机拒绝该帧率而打开失败；与 external 不一致时脚本拒绝运行。
+fps = 30

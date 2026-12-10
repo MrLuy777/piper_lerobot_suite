@@ -1,0 +1,21 @@
+piper-tasks
+Copyright 2026 The piper-tasks Authors
+
+本仓包含以下 vendored 代码：
+
+  piper_collect（src/piper_collect/）
+    来源：piper-single-can-collection 0.1.0
+    上游作者：piper-single-can-collection 项目贡献者
+    说明：上游发行包未声明 LICENSE；本仓以 Apache-2.0 分发该 vendored 副本，
+          上游署名与版本信息保留在 src/piper_collect/__init__.py 的
+          __upstream__ / __upstream_version__ / __vendored_at__ 常量中。
+
+本仓运行时依赖及其许可（以各项目发布元数据为准）：
+
+  lerobot               0.4.4    Apache-2.0
+  lerobot_robot_piper   0.3.1    Apache-2.0
+                                 （发行包名：lerobot_robot_wego_piper，
+                                   import 名：lerobot_robot_piper）
+  piper_sdk             0.7.0a1  MIT
+
+完整 Apache-2.0 许可文本见 LICENSE；vendored 细节见 VENDOR.md。

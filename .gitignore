@@ -1,0 +1,25 @@
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.uv-cache/
+
+# 采集临时区：只保留说明
+captures/*
+!captures/.gitkeep
+
+# 外源临时区：只保留来源
+ext/*
+!ext/SOURCES.md
+
+# 数据与产物
+*.mp4
+*.parquet
+*.safetensors
+*.log
+
+# 本机硬件配置：示例入库，真实配置不入库
+configs/local.env
+configs/cameras.toml
