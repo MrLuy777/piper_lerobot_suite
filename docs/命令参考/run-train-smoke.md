@@ -10,8 +10,8 @@ loss/日志能落盘”。不代表策略有效，也不能用来评价抓取成
 ## 用法
 
 ```bash
-scripts/run/train_smoke.sh captures/20261210_1530_pickcube_s1
-scripts/run/train_smoke.sh captures/20261210_1530_pickcube_s1 --steps 5 --device cpu
+scripts/run/train_smoke.sh captures/20261210_1530_pickcube
+scripts/run/train_smoke.sh captures/20261210_1530_pickcube --steps 5 --device cpu
 ```
 
 ## 选项
@@ -49,8 +49,8 @@ uv run --no-sync lerobot-train \
 ## 示例
 
 ```bash
-scripts/check/dataset.sh captures/20261210_1530_pickcube_s1 --expect-episodes 3
-scripts/run/train_smoke.sh captures/20261210_1530_pickcube_s1 --steps 5
+scripts/check/dataset.sh captures/20261210_1530_pickcube --expect-episodes 3
+scripts/run/train_smoke.sh captures/20261210_1530_pickcube --steps 5
 ```
 
 ## 失败处理

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # docs: docs/命令参考/run-promote.md
-# 数据集归档：先调用 check/dataset.sh 校验，再移动到 PIPER_DATA_DIR/<task>/<日期>_<名称>。
+# 数据集归档：先调用 check/dataset.sh 校验，再移动到 PIPER_DATA_DIR/<task>/<暂存目录名>。
 # 设计：校验只定义在 check/dataset.sh 一处；归档绝不覆盖已有目录。
 set -euo pipefail
 
@@ -15,8 +15,7 @@ usage() {
 选项：
   --expect-episodes <N>   传给校验器，集数不符即拒绝归档
   --task <名称>           覆盖从目录名推断的任务名
-  --date <YYYYMMDD>       覆盖从目录名推断的日期
-  --name <名称>           覆盖归档名，默认从目录名推断（无序号时为 s1）
+  --name <名称>           覆盖归档名，默认沿用暂存目录名
   --dry-run               只校验并打印目标路径，不移动
   -h, --help              显示本帮助并退出
 
@@ -27,7 +26,6 @@ EOF
 ROOT=""
 EXPECT=""
 TASK=""
-DATE=""
 NAME=""
 DRY=0
 
@@ -55,17 +53,8 @@ while (($# > 0)); do
             TASK="${1#*=}"
             shift
             ;;
-        --date)
-            [[ $# -ge 2 ]] || die "--date 需要 YYYYMMDD"
-            DATE="$2"
-            shift 2
-            ;;
-        --date=*)
-            DATE="${1#*=}"
-            shift
-            ;;
         --name)
-            [[ $# -ge 2 ]] || die "--name 需要 s<N>"
+            [[ $# -ge 2 ]] || die "--name 需要一个归档名"
             NAME="$2"
             shift 2
             ;;
@@ -103,33 +92,26 @@ if [[ -n "$EXPECT" && ! "$EXPECT" =~ ^[1-9][0-9]*$ ]]; then
     die "--expect-episodes 必须是正整数，当前为：$EXPECT"
 fi
 
-# ── 从目录名推断任务/日期/序号 ─────────────────────────────────────────────
-# 兼容两种暂存目录名：<YYYYMMDD>_<HHMM>_<task>（当前）与 <YYYYMMDD>_<HHMM>_<task>_s<N>（旧）。
-# 新格式没有序号，归档名默认 s1；同日同名归档时用 --name 指定。
+# ── 从暂存目录名推断任务与归档名 ───────────────────────────────────────────
+# 归档名默认沿用整个暂存目录名 <YYYYMMDD>_<HHMM>_<task>，两处名字一一对应，
+# 不用再记「_sN 是第几次」。同一分钟内重跑追加的 _s<N> 只从任务名里剥掉。
 base="$(basename "$ROOT")"
-if [[ "$base" =~ ^([0-9]{8})_[0-9]{4}_(.+)_s([0-9]+)$ ]]; then
-    INFER_DATE="${BASH_REMATCH[1]}"
-    INFER_TASK="${BASH_REMATCH[2]}"
-    INFER_NAME="s${BASH_REMATCH[3]}"
-elif [[ "$base" =~ ^([0-9]{8})_[0-9]{4}_(.+)$ ]]; then
-    INFER_DATE="${BASH_REMATCH[1]}"
-    INFER_TASK="${BASH_REMATCH[2]}"
-    INFER_NAME="s1"
+if [[ "$base" =~ ^[0-9]{8}_[0-9]{4}_(.+)_s([0-9]+)$ ]]; then
+    INFER_TASK="${BASH_REMATCH[1]}"
+elif [[ "$base" =~ ^[0-9]{8}_[0-9]{4}_(.+)$ ]]; then
+    INFER_TASK="${BASH_REMATCH[1]}"
 else
-    INFER_DATE=""
     INFER_TASK=""
-    INFER_NAME=""
 fi
 
-if [[ -z "$TASK" || -z "$DATE" || -z "$NAME" ]]; then
+if [[ -z "$TASK" || -z "$NAME" ]]; then
     [[ -n "$INFER_TASK" ]] ||
-        die "无法从目录名推断任务/日期：$base（用 --task/--date/--name 显式指定）"
-    DATE="${DATE:-$INFER_DATE}"
+        die "无法从目录名推断任务：$base（用 --task/--name 显式指定）"
     TASK="${TASK:-$INFER_TASK}"
-    NAME="${NAME:-$INFER_NAME}"
+    NAME="${NAME:-$base}"
 fi
 
-TARGET="$PIPER_DATA_DIR/$TASK/${DATE}_${NAME}"
+TARGET="$PIPER_DATA_DIR/$TASK/$NAME"
 TARGET_REAL="$(realpath -m "$TARGET")"
 
 if [[ "$ROOT_REAL" == "$TARGET_REAL" ]]; then

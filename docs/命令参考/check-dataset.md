@@ -33,8 +33,8 @@ scripts/check/dataset.sh <数据集根> --expect-episodes 3
 ## 示例
 
 ```bash
-scripts/check/dataset.sh captures/20261210_1530_pickcube_s1
-scripts/check/dataset.sh captures/20261210_1530_pickcube_s1 --expect-episodes 3
+scripts/check/dataset.sh captures/20261210_1530_pickcube
+scripts/check/dataset.sh captures/20261210_1530_pickcube --expect-episodes 3
 ```
 
 ## 失败处理
