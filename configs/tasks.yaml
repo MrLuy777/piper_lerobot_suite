@@ -2,16 +2,16 @@
 # region 必须与实际场景一致；场景不变就不要改 region（避免标签与实物不符）
 #
 # 规则：
-#   - 20_record.sh 的 --task 取 tasks: 下的键名。
+#   - scripts/run/record.sh 的 --task 取 tasks: 下的键名。
 #   - 采集器把该任务 description 写进数据集 task 标签（缺省时退回键名）。
 #   - regions 里的值会循环补齐成 --goal-sequence，条目数自动等于 --episodes。
 #   - 当前 piper-collect 只接受 left / center / right 三个 region 值；
 #     写成别的值（例如 back）会在启动前被脚本拒绝。
 #   - 改 region 文字或顺序时，必须同时调整桌面胶带/纸盒位置，保证标签与实物一致。
 #   - episode_seconds 是建议时长；实际默认值来自 PIPER_EPISODE_SECONDS，
-#     命令行 --seconds 优先级最高。两者不一致时 20_record.sh 会提醒。
+#     命令行 --seconds 优先级最高。两者不一致时 scripts/run/record.sh 会提醒。
 
-# 默认任务键；仅作为文档/约定，scripts/20_record.sh 的默认值来自 PIPER_TASK。
+# 默认任务键；仅作为文档/约定，scripts/run/record.sh 的默认值来自 PIPER_TASK。
 default_task: pickcube
 
 tasks:

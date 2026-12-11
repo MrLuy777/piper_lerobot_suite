@@ -72,7 +72,7 @@ uv run piper-collect --help
 `lerobot-robot-wego-piper==0.3.1`、`piper-sdk==0.7.0a1`，并以 editable 方式安装本仓
 （`src/` 布局，包名 `piper-tasks`）。三条命令都不需要 CAN 与相机。
 
-验收全部由 `scripts/check/*.sh` 承担，没有单独的“跑全部测试”脚本：45 个离线用例按步骤
+验收全部由 `scripts/check/*.sh` 承担，没有单独的“跑全部测试”脚本：离线用例按步骤
 分散在 `check/env.sh`（环境）、`check/config.sh`（配置）、`check/probe.sh`（同步与报告）、
 `check/record.sh`（采集器与时序）、`check/dataset.sh`（schema 与校验）里。需要全量回归时按顺序
 串起来跑：`for s in scripts/check/env.sh scripts/check/config.sh; do "$s"; done` 等，
@@ -118,10 +118,11 @@ uv run piper-collect --help
 | 路径 | 说明 |
 | --- | --- |
 | `src/piper_collect/` | vendored 采集器：只读采样、双相机、数据集写入与校验 |
-| `scripts/` | 入口：`activate.sh`（source）、`env.sh`（库）；`check/`（验收，只读）、`run/`（采集/训练）、`tools/`（维护） |
-| `tests/` | 离线回归（环境 / schema / 同步规则 / 采集器 / 采样时序） |
+| `scripts/` | 入口：`activate.sh`（source）、`lib.sh`（库）；`check/`（验收，只读）、`run/`（采集/训练）、`tools/`（维护） |
+| `tests/` | 离线回归（环境 / schema / 同步规则 / 采集器 / 采样时序 / 文档契约） |
 | `configs/` | 相机与本机配置的示例（真实配置不入库）、`tasks.yaml` |
 | `docs/` | 四阶段：`00_环境配置`、`01_数据采集`、`02_模型训练`、`03_模型推理`；导航见 `docs/README.md` |
+| `docs/命令参考/` | 每个脚本的参数、退出码与失败处理（脚本头部 `# docs:` 指向这里） |
 | `captures/` | 采集暂存区（git 忽略，仅保留占位） |
 | `ext/` | 外源依赖记录（`SOURCES.md`），内容不入库 |
 | `VENDOR.md` / `NOTICE` / `LICENSE` | vendored 对账与许可信息 |
@@ -129,9 +130,11 @@ uv run piper-collect --help
 ## 参与贡献
 
 - 改文档：直接提 PR；文档里的命令默认可以照抄执行，若不能，是文档 bug。
-- 改脚本：保持 `--help` 与实际行为一致，并同步对应 step 文档的「操作/验收」。
+- 改脚本：头部保持 3 行（`# docs:` + 功能 + 设计思路），选项只写进 `--help`；
+  参数、退出码与失败处理同步到 [`docs/命令参考`](docs/命令参考/README.md)。
 - 改采集器：先看 [`VENDOR.md`](VENDOR.md) 的“如何同步上游”，避免产生第二份实现。
-- 硬件差异：在 [硬件与 CAN](docs/01_硬件与CAN.md) 里补“取证命令 + 实测值”，不要改写成普适结论。
+- 硬件差异：在 [00_环境配置](docs/00_环境配置/README.md) 对应 step 的「本机事实」里补
+  “取证命令 + 实测值”，不要改写成普适结论。
 
 ## 许可与来源
 

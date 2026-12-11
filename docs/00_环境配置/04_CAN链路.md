@@ -51,3 +51,4 @@ ip -details link show can0
 - 验收：`scripts/check/can.sh`
 - 运行：无（本仓不配置 CAN）
 - 用例：无（系统层，不 mock `ip` 输出）
+- 参数与退出码：[check-can](../命令参考/check-can.md)
