@@ -20,7 +20,7 @@ usage() {
   --seconds <秒>        每集时长，默认 $PIPER_EPISODE_SECONDS
   （默认值全部来自 configs/local.env，一般不用在命令行给）
   --can <名称>          CAN 接口，默认 $PIPER_CAN
-  --dry-run             只打印采集计划，不打开相机、不创建数据集根
+  --plan                只打印采集计划，不打开设备、不创建数据集根
   --preview             采集时打开预览窗口
   -h, --help            显示本帮助并退出
 
@@ -34,7 +34,7 @@ SECONDS_PER_EPISODE="$PIPER_EPISODE_SECONDS"
 GOAL_REGION="$PIPER_GOAL_REGION"
 LAYOUT_ID="$PIPER_LAYOUT_ID"
 CAN="$PIPER_CAN"
-DRY_RUN=0
+PLAN=0
 PREVIEW=0
 
 while (($# > 0)); do
@@ -97,8 +97,8 @@ while (($# > 0)); do
             CAN="${1#*=}"
             shift
             ;;
-        --dry-run)
-            DRY_RUN=1
+        --plan)
+            PLAN=1
             shift
             ;;
         --preview)
@@ -149,7 +149,7 @@ done
 
 # ── 相机、路径与 repo-id ───────────────────────────────────────────────────
 
-if ((DRY_RUN == 1)); then
+if ((PLAN == 1)); then
     read_cameras --allow-missing
 else
     read_cameras
@@ -186,7 +186,7 @@ CMD=(
     --fps "$PIPER_FPS"
     --camera-fps "$CAM_FPS"
 )
-((DRY_RUN == 1)) && CMD+=(--dry-run)
+((PLAN == 1)) && CMD+=(--dry-run)
 ((PREVIEW == 1)) && CMD+=(--preview)
 CMD+=(--layout-id "$LAYOUT_ID")
 
@@ -197,7 +197,7 @@ say "目标区域：$GOAL_REGION（全批同一值）"
 say "数据集根：$ROOT"
 say "布局标识：$LAYOUT_ID"
 say "repo-id：$REPO_ID"
-((DRY_RUN == 1)) && say "模式：dry-run（不打开相机、不创建数据集根）"
+((PLAN == 1)) && say "模式：plan（不打开设备、不创建数据集根）"
 ((PREVIEW == 1)) && say "预览：开启（会独占两路相机）"
 
 echo
@@ -211,43 +211,40 @@ printf '  - 每集开始前先小幅带动主臂和夹爪，让 leader 产生控
 printf '  - 录制中 [s]ave / [r]edo / [q]uit；只有 s 会写入数据集。\n'
 printf '  - Ctrl+C 丢弃当前集；数据集根创建后不要复用。\n\n'
 
-if ((DRY_RUN == 1)); then
-    say "dry-run：不需要批次确认。"
-elif ! read -r -p "手打批次名 $TASK 确认（输入 n 取消）： " answer; then
-    say "未读取到确认（输入已结束），已取消采集。"
-    exit 0
-else
-    case "$answer" in
-        "$TASK")
-            ;;
-        n | N | q | Q | quit | QUIT | no | NO)
+if ((PLAN == 0)); then
+    if ! read -r -p "确认执行以上命令？直接回车执行，输入 n 取消： " answer; then
+        say "未读取到确认（输入已结束），已取消采集。"
+        exit 0
+    fi
+    case "${answer,,}" in
+        n | no | q | quit)
             say "已取消，未启动采集。"
             exit 0
-            ;;
-        *)
-            printf '[错误] 批次名不匹配（期望 %s，输入 %s），已取消采集。\n' "$TASK" "$answer" >&2
-            exit 1
             ;;
     esac
 fi
 
-if ((DRY_RUN == 0)); then
+if ((PLAN == 0)); then
     mkdir -p "$PIPER_CAPTURES_DIR" || die "无法创建采集暂存目录：$PIPER_CAPTURES_DIR"
 fi
 
 echo
-say "启动采集…"
+if ((PLAN == 1)); then
+    say "计划模式：不打开设备、不创建数据集。"
+else
+    say "启动采集…"
+fi
 set +e
 "${CMD[@]}"
 status=$?
 set -e
 
 echo
-if ((DRY_RUN == 1)); then
+if ((PLAN == 1)); then
     if ((status == 0)); then
-        say "dry-run 完成：未创建数据集。"
+        say "plan 完成：未创建数据集。"
     else
-        printf '[错误] dry-run 失败，退出码 %s\n' "$status" >&2
+        printf '[错误] plan 失败，退出码 %s\n' "$status" >&2
     fi
 else
     if ((status == 0)); then
