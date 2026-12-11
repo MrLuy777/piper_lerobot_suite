@@ -58,7 +58,7 @@ scripts/check/config.sh
 
 - `[1]`/`[2]` → `uv sync`；
 - `[3]` → 复制 `configs/local.env.example` 并按本机情况填写；
-- `[4]` → 复制 `configs/cameras.example.toml`，用 `ls -l /dev/v4l/by-id/` 填 `path`；
+- `[4]` → 复制 `configs/cameras.example.toml`，按 [03_硬件信息](../00_环境配置/03_硬件信息.md) 第 5 步选 by-id / by-path 填 `path`；
 - `[6]` → 示例配置的 schema 被改坏，对照 `tests/test_03_config.py` 修。
 
 ## 所属步骤

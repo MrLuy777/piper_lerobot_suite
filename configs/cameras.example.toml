@@ -5,8 +5,8 @@
 #   2. 打开 configs/cameras.toml，把下面两段的 path 改成你机器上的实际设备节点。
 #   3. configs/cameras.toml 已被 .gitignore 忽略，不会把本机设备名提交进仓库。
 #
-# 先列出稳定的 by-id 路径（不要直接猜 /dev/videoN）：
-#   ls -l /dev/v4l/by-id/
+# 路径优先级：唯一 by-id → by-path → /dev/videoN。
+#   ls -l /dev/v4l/by-id/ /dev/v4l/by-path/
 # 再用 v4l2-ctl 确认节点真的能出图：
 #   v4l2-ctl -d /dev/videoN --list-formats-ext
 # 只有 "Type: Video Capture" 而没有 "Size/Interval" 的节点是 metadata 节点，
@@ -46,15 +46,14 @@ fps = 30
 
 [wrist]
 # 是什么：手腕相机（装在夹爪/小臂上）的设备节点。
-# 怎么获取：先遍历 /dev/videoN，用 v4l2-ctl -d <节点> --list-formats-ext 找到
-#           Type: Video Capture 且带 640x480（Size/Interval）的**彩色**节点；
-#           再确认 /dev/v4l/by-id/ 里有没有链接指向它（readlink -f 对比）。
+# 怎么获取：用 v4l2-ctl -d <节点> --list-formats-ext 找到 YUYV 且带 640x480 的**彩色**节点；
+#           优先用指向它的唯一 by-id；RealSense 彩色的 by-id 会和深度撞名（...-video-index0
+#           指向的是深度），这时改用 by-path：名字带接口号（:1.3），同口拔插不变。
 # 填错会怎样：路径不存在时脚本立即报错；填到深度/红外/metadata 节点则 probe 打不开相机；
 #           填错成 external 的节点会导致两个相机重复、采集失败。
-# 注意：RealSense 435i 的彩色节点**通常没有 by-id 链接**，而且 videoN 重插后会变。
-#       下面的 /dev/video4 是本机实测值，只能作对照；换机器/换相机后必须重查，
-#       并做到每次采集前确认它仍是有 Size/Interval 的彩色节点。
-path = "/dev/video4"
+# 注意：下面的 by-path 是本机实测值，只能作对照；换机器/换 USB 口后必须按
+#       docs/00_环境配置/03_硬件信息.md 重查。
+path = "/dev/v4l/by-path/pci-0000:00:14.0-usb-0:13.2.2:1.3-video-index0"
 
 # 是什么：腕部相机取图宽度，会传给 --width。
 # 怎么获取：v4l2-ctl -d <腕部节点> --list-formats-ext，选支持的 640x480 等模式。

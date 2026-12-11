@@ -4,7 +4,7 @@
 
 ## 用途
 
-上电后确认系统里出现了 CAN 网卡和两路相机节点。不配 CAN、不打开相机、不使能机械臂。
+上电后确认系统里出现了 CAN 网卡和两台 USB 相机设备。不配 CAN、不打开相机、不使能机械臂。
 
 ## 用法
 
@@ -24,9 +24,10 @@ scripts/check/devices.sh --help
 | # | 检查 | 通过判据 |
 |---|---|---|
 | 1 | CAN 网卡 | `ip -br link show type can` 至少一块 |
-| 2 | 相机 by-id 链接 | `/dev/v4l/by-id/` 下至少两条 |
+| 2 | USB 相机设备 | `v4l2-ctl --list-devices` 至少 2 台（按物理设备分组，不看 by-id 链接） |
 
-by-id 有链接不代表都是彩色节点：深度/IR/metadata 也可能有链接，是否彩色在看画面那步确认。
+by-id 是节点级命名，可能包含 metadata，也会在 RealSense 上撞名，不能用来数相机。
+这里只确认“设备出现”，两路是否彩色由 [03_硬件信息](../00_环境配置/03_硬件信息.md) 的格式检查确认。
 
 ## 人工确认
 
@@ -42,20 +43,21 @@ by-id 有链接不代表都是彩色节点：深度/IR/metadata 也可能有链�
 | 码 | 含义 |
 |---|---|
 | 0 | 两项检查通过 |
-| 1 | 缺少 CAN 网卡或相机节点 |
+| 1 | 缺少 CAN 网卡或 USB 相机设备 |
 
 ## 示例
 
 ```bash
 ip -br link show type can
-ls -l /dev/v4l/by-id/
+v4l2-ctl --list-devices
 scripts/check/devices.sh
 ```
 
 ## 失败处理
 
 - 没有 CAN 网卡 → USB-CAN 是否插好、`lsusb`、`ethtool -i can0`；
-- by-id 少于两条 → 相机未上电、USB 供电不足，重插后重查；
+- USB 相机少于两台 → 相机未上电、USB 供电不足；用 `v4l2-ctl --list-devices` 看实际识别到几台；
+- 缺少 `v4l2-ctl` → 安装 `v4l-utils`；
 - 只有一条臂有反应 → 上电顺序反了或主从角色未设置。
 
 ## 所属步骤

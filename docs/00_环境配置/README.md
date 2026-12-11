@@ -21,5 +21,5 @@
 ## 失败时先查什么
 
 - 软件：`which python`、`uv.lock` 与 `pyproject.toml` 是否同步；
-- 设备：`lsusb`、`ls -l /dev/v4l/by-id/`、`ip -br link show type can`；
+- 设备：`lsusb`、`v4l2-ctl --list-devices`、`ip -br link show type can`；
 - 配置：`configs/*.example` 与本机值的差异（`scripts/check/config.sh` 会逐项打印）。
