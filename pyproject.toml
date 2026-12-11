@@ -40,11 +40,14 @@ where = ["src"]
 addopts = "-p no:launch_testing"
 testpaths = ["tests"]
 
+# CUDA 12.9 轮子。torch 2.10.0 / torchvision 0.25.0 与原先 CPU 锁定的版本一一对应，
+# 只换 CUDA 标签，不动版本。驱动 595 及以上可直接跑（驱动自带向下兼容）。
+# 注意：cu130 索引里没有 torch 2.10.0，要上 CUDA 13 必须同时改 torch 版本。
 [[tool.uv.index]]
-name = "pytorch-cpu"
-url = "https://download.pytorch.org/whl/cpu"
+name = "pytorch-cu129"
+url = "https://download.pytorch.org/whl/cu129"
 explicit = true
 
 [tool.uv.sources]
-torch = { index = "pytorch-cpu" }
-torchvision = { index = "pytorch-cpu" }
+torch = { index = "pytorch-cu129" }
+torchvision = { index = "pytorch-cu129" }
