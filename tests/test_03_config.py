@@ -1,4 +1,4 @@
-"""配置层用例：`configs/*.example` 与 `configs/tasks.yaml` 的 schema。
+"""配置层用例：`configs/*.example` 的 schema。
 
 对应 00_环境配置/03_硬件信息：配置写错时在这里失败，而不是等到 probe 才炸。
 底层判定见 docs/00_环境配置/03_硬件信息.md 的「验收」。
@@ -8,14 +8,10 @@ import tomllib
 from pathlib import Path
 
 import pytest
-import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 CAMERAS = ROOT / "configs" / "cameras.example.toml"
 LOCAL_ENV = ROOT / "configs" / "local.env.example"
-TASKS = ROOT / "configs" / "tasks.yaml"
-
-ALLOWED_REGIONS = {"left", "center", "right"}
 
 
 def load_cameras() -> dict:
@@ -52,49 +48,45 @@ def test_cameras_example_sections_share_capture_params() -> None:
 
 
 def test_local_env_example_declares_required_keys() -> None:
-    """local.env.example 必须声明关键键，且 PIPER_FPS 可解析为正整数。"""
+    """local.env.example 必须一行一键声明全部键；FPS/集数可解析为正整数，区域在允许集合内。"""
     values: dict[str, str] = {}
     for line in LOCAL_ENV.read_text(encoding="utf-8").splitlines():
         line = line.strip()
         if not line or line.startswith("#") or "=" not in line:
             continue
         key, value = line.split("=", 1)
-        values[key.strip()] = value.strip().strip('"').strip("'")
+        # 行内注释形如 `KEY=value  # 说明`，取值时按 shell 的规则截掉。
+        value = value.split("#", 1)[0].strip().strip('"').strip("'")
+        values[key.strip()] = value
 
-    for key in ("PIPER_CAN", "PIPER_DATA_DIR", "PIPER_FPS", "PIPER_CAPTURES_DIR"):
+    for key in (
+        "PIPER_CAN",
+        "PIPER_DATA_DIR",
+        "PIPER_FPS",
+        "PIPER_CAPTURES_DIR",
+        "PIPER_TASK",
+        "PIPER_GOAL_REGION",
+        "PIPER_LAYOUT_ID",
+        "PIPER_EPISODES",
+        "PIPER_EPISODE_SECONDS",
+    ):
         assert key in values, f"local.env.example 缺少 {key}"
 
     fps = values["PIPER_FPS"]
     assert fps.isdigit() and int(fps) > 0, f"PIPER_FPS 必须是正整数，实际 {fps!r}"
 
+    episodes = values["PIPER_EPISODES"]
+    assert episodes.isdigit() and int(episodes) > 0, (
+        f"PIPER_EPISODES 必须是正整数，实际 {episodes!r}"
+    )
 
-def test_tasks_yaml_tasks_are_valid() -> None:
-    """每个任务都要有 description / episode_seconds / regions，region 只能是 left/center/right。"""
-    data = yaml.safe_load(TASKS.read_text(encoding="utf-8"))
-    assert isinstance(data, dict), "tasks.yaml 顶层必须是映射"
-    tasks = data.get("tasks")
-    assert isinstance(tasks, dict) and tasks, "tasks.yaml 缺少非空的 tasks: 段"
+    region = values["PIPER_GOAL_REGION"]
+    assert region in {"left", "center", "right"}, (
+        f"PIPER_GOAL_REGION 只接受 left/center/right，实际 {region!r}"
+    )
 
-    for name, spec in tasks.items():
-        assert isinstance(spec, dict), f"tasks.{name} 必须是映射"
-        description = spec.get("description")
-        assert isinstance(description, str) and description.strip(), (
-            f"tasks.{name}.description 必须是非空字符串"
-        )
-        seconds = spec.get("episode_seconds")
-        assert isinstance(seconds, (int, float)) and seconds > 0, (
-            f"tasks.{name}.episode_seconds 必须是正数，实际 {seconds!r}"
-        )
-        regions = spec.get("regions")
-        assert isinstance(regions, list) and regions, f"tasks.{name}.regions 必须是非空列表"
-        for region in regions:
-            assert isinstance(region, str) and region.strip(), (
-                f"tasks.{name}.regions 只能包含非空字符串"
-            )
-            assert "," not in region, f"tasks.{name}.regions 的项不能包含逗号：{region!r}"
-            assert region in ALLOWED_REGIONS, (
-                f"tasks.{name}.regions 只接受 left/center/right，实际 {region!r}"
-            )
+    layout = values["PIPER_LAYOUT_ID"]
+    assert layout and "," not in layout, f"PIPER_LAYOUT_ID 必须是非空且不含逗号，实际 {layout!r}"
 
 
 if __name__ == "__main__":

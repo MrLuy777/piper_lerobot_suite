@@ -23,14 +23,15 @@ scripts/run/promote.sh captures/20261210_2030_pickcube_s1 --dry-run
 | `--expect-episodes <N>` | 传给校验器，集数不符即拒绝归档 |
 | `--task <名称>` | 覆盖从目录名推断的任务名 |
 | `--date <YYYYMMDD>` | 覆盖从目录名推断的日期 |
-| `--name <sN>` | 覆盖归档名（默认沿用 `s<N>`） |
+| `--name <名称>` | 覆盖归档名（默认从目录名推断，无序号时为 `s1`） |
 | `--dry-run` | 只校验并打印目标路径，不移动 |
 | `-h, --help` | 显示帮助并退出 |
 
 ## 命名推断
 
-目录名必须形如 `<YYYYMMDD>_<HHMM>_<task>_s<N>`；缺 `--task` / `--date` / `--name` 时从中推断，
-推断失败则报错。
+目录名接受两种形式：`<YYYYMMDD>_<HHMM>_<task>`（当前 `run/record.sh` 产物）与
+`<YYYYMMDD>_<HHMM>_<task>_s<N>`（旧格式）。缺 `--task` / `--date` / `--name` 时从中推断；
+新格式没有序号，归档名默认 `s1`，同日同名归档时用 `--name s2` 递推；推断失败则报错。
 
 ## 退出码
 

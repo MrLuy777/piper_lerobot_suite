@@ -40,6 +40,10 @@ _piper_defaults() {
     PIPER_DATA_DIR="${PIPER_DATA_DIR:-$REPO/../50_datasets}"
     PIPER_FPS="${PIPER_FPS:-10}"
     PIPER_TASK="${PIPER_TASK:-pickcube}"
+    # 批次变量没有内置默认值：缺了就报错，避免静默采出标错的数据。
+    PIPER_GOAL_REGION="${PIPER_GOAL_REGION:-}"
+    PIPER_LAYOUT_ID="${PIPER_LAYOUT_ID:-}"
+    PIPER_EPISODES="${PIPER_EPISODES:-3}"
     PIPER_EPISODE_SECONDS="${PIPER_EPISODE_SECONDS:-20}"
     PIPER_CAPTURES_DIR="${PIPER_CAPTURES_DIR:-$REPO/captures}"
 }
@@ -77,9 +81,7 @@ _load_config() {
     while IFS='=' read -r key value; do
         [[ -n "$key" ]] || continue
         case "$key" in
-            CAM_EXT | CAM_WRI | CAM_WIDTH | CAM_HEIGHT | CAM_FPS | \
-                TASK_NAME | TASK_DESCRIPTION | TASK_EPISODE_SECONDS | \
-                TASK_REGIONS_CSV | TASK_NOTES)
+            CAM_EXT | CAM_WRI | CAM_WIDTH | CAM_HEIGHT | CAM_FPS)
                 printf -v "$key" '%s' "$value"
                 ;;
             *)
@@ -102,19 +104,6 @@ read_cameras() {
     fi
     export CAM_EXT CAM_WRI CAM_WIDTH CAM_HEIGHT CAM_FPS
     say "相机配置：external=$CAM_EXT | wrist=$CAM_WRI | ${CAM_WIDTH}x${CAM_HEIGHT}@${CAM_FPS}fps"
-}
-
-# read_task <名称>：导出 TASK_NAME / TASK_DESCRIPTION / TASK_EPISODE_SECONDS /
-# TASK_REGIONS_CSV / TASK_NOTES。
-read_task() {
-    local name="${1:-}"
-    [[ -n "$name" ]] || die "read_task 需要一个任务名"
-    local cfg="$REPO/configs/tasks.yaml"
-    [[ -f "$cfg" ]] || die "缺少任务定义：$cfg"
-    need_venv
-
-    _load_config task "$cfg" "$name"
-    export TASK_NAME TASK_DESCRIPTION TASK_EPISODE_SECONDS TASK_REGIONS_CSV TASK_NOTES
 }
 
 # ── pytest ─────────────────────────────────────────────────────────────────

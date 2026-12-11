@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # docs: docs/命令参考/run-promote.md
-# 数据集归档：先调用 check/dataset.sh 校验，再移动到 PIPER_DATA_DIR/<task>/<日期>_s<N>。
+# 数据集归档：先调用 check/dataset.sh 校验，再移动到 PIPER_DATA_DIR/<task>/<日期>_<名称>。
 # 设计：校验只定义在 check/dataset.sh 一处；归档绝不覆盖已有目录。
 set -euo pipefail
 
@@ -16,7 +16,7 @@ usage() {
   --expect-episodes <N>   传给校验器，集数不符即拒绝归档
   --task <名称>           覆盖从目录名推断的任务名
   --date <YYYYMMDD>       覆盖从目录名推断的日期
-  --name <sN>             覆盖归档名
+  --name <名称>           覆盖归档名，默认从目录名推断（无序号时为 s1）
   --dry-run               只校验并打印目标路径，不移动
   -h, --help              显示本帮助并退出
 
@@ -103,16 +103,30 @@ if [[ -n "$EXPECT" && ! "$EXPECT" =~ ^[1-9][0-9]*$ ]]; then
     die "--expect-episodes 必须是正整数，当前为：$EXPECT"
 fi
 
-# ── 从目录名推断任务/日期/序号（<YYYYMMDD_HHMM>_<task>_s<N>）───────────────
+# ── 从目录名推断任务/日期/序号 ─────────────────────────────────────────────
+# 兼容两种暂存目录名：<YYYYMMDD>_<HHMM>_<task>（当前）与 <YYYYMMDD>_<HHMM>_<task>_s<N>（旧）。
+# 新格式没有序号，归档名默认 s1；同日同名归档时用 --name 指定。
 base="$(basename "$ROOT")"
+if [[ "$base" =~ ^([0-9]{8})_[0-9]{4}_(.+)_s([0-9]+)$ ]]; then
+    INFER_DATE="${BASH_REMATCH[1]}"
+    INFER_TASK="${BASH_REMATCH[2]}"
+    INFER_NAME="s${BASH_REMATCH[3]}"
+elif [[ "$base" =~ ^([0-9]{8})_[0-9]{4}_(.+)$ ]]; then
+    INFER_DATE="${BASH_REMATCH[1]}"
+    INFER_TASK="${BASH_REMATCH[2]}"
+    INFER_NAME="s1"
+else
+    INFER_DATE=""
+    INFER_TASK=""
+    INFER_NAME=""
+fi
+
 if [[ -z "$TASK" || -z "$DATE" || -z "$NAME" ]]; then
-    if [[ "$base" =~ ^([0-9]{8})_[0-9]{4}_(.+)_s([0-9]+)$ ]]; then
-        DATE="${DATE:-${BASH_REMATCH[1]}}"
-        TASK="${TASK:-${BASH_REMATCH[2]}}"
-        NAME="${NAME:-s${BASH_REMATCH[3]}}"
-    else
-        die "无法从目录名推断任务/日期：$base"
-    fi
+    [[ -n "$INFER_TASK" ]] ||
+        die "无法从目录名推断任务/日期：$base（用 --task/--date/--name 显式指定）"
+    DATE="${DATE:-$INFER_DATE}"
+    TASK="${TASK:-$INFER_TASK}"
+    NAME="${NAME:-$INFER_NAME}"
 fi
 
 TARGET="$PIPER_DATA_DIR/$TASK/${DATE}_${NAME}"

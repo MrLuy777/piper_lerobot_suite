@@ -49,18 +49,8 @@ def test_cameras_mismatched_sections_are_rejected(tmp_path: Path) -> None:
     assert "不一致" in result.stderr
 
 
-def test_task_outputs_expected_keys() -> None:
-    """tasks.yaml 的 pickcube 能解析出 5 个 TASK_* 键。"""
-    result = run_reader("task", str(ROOT / "configs" / "tasks.yaml"), "pickcube")
-    assert result.returncode == 0, result.stderr
-    values = parse_output(result.stdout)
-    assert values["TASK_NAME"] == "pickcube"
-    assert values["TASK_REGIONS_CSV"] == "left,center,right"
-    assert float(values["TASK_EPISODE_SECONDS"]) > 0
-
-
-def test_unknown_task_exits_4() -> None:
-    """未知任务退出 4，并在 stderr 列出可用任务。"""
-    result = run_reader("task", str(ROOT / "configs" / "tasks.yaml"), "nope")
-    assert result.returncode == 4
-    assert "pickcube" in result.stderr
+def test_unknown_subcommand_exits_2() -> None:
+    """未知子命令退出 2；`task` 子命令已移除，不应再被接受。"""
+    result = run_reader("task", "whatever.yaml", "pickcube")
+    assert result.returncode == 2
+    assert "未知子命令" in result.stderr

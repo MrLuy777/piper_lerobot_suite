@@ -65,3 +65,17 @@ scripts/check/env.sh
 本仓**故意不改**（保持 vendored 逐字一致）。`/dev/video5` 在多数机器上不是
 可用的彩色节点，所以脚本与文档一律显式传相机参数；设备路径的唯一
 配置源是 `configs/cameras.toml`。
+
+## 改动边界
+
+`src/piper_collect/` 下的文件只接受两类改动：**修上游的 bug**，且修完要回灌上游并更新本文件的对账表。
+其余需求一律在 `scripts/` 层适配，不改 vendored 代码。
+
+已按此规则拒绝的两例：
+
+| 需求 | 为什么不做 | 替代做法 |
+|---|---|---|
+| 给 `record` 加 `--success`，控制 `piper_episodes.jsonl` 的 `success` | 只是把上游硬编码的常量导出来；回灌收益低，长期分叉成本高 | 接受 `success` 恒 `true`：失败示范按 `r` 重录、不落盘。真需要时走上游 PR，再同步回来 |
+| 改 `DEFAULT_WRIST_CAMERA` 绕开 `/dev/video5` | 属于本机偏好，不是上游错误 | 由 `configs/cameras.toml` 配置，脚本与文档显式传参 |
+
+判断口径一句话：**改的是上游的错误，还是本机的偏好？** 前者回灌，后者留在 `scripts/` 与 `configs/`。

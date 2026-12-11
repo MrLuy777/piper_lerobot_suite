@@ -96,7 +96,7 @@ uv run piper-collect --help
 
 | 想加什么 | 落点 |
 | --- | --- |
-| 新任务 / 新目标区域 | [`configs/tasks.yaml`](configs/tasks.yaml) |
+| 新任务 / 新目标区域 | [`scripts/run/record.sh`](scripts/run/record.sh) 的 `--task` / `--goal-region` / `--layout-id`（没有任务登记文件） |
 | 新策略 / 训练参数 | [`scripts/run/train_smoke.sh`](scripts/run/train_smoke.sh) + [训练阶段](docs/02_模型训练/README.md) |
 | 实机推理 / 回放 | `scripts/run/` 下新增，复用只读采集通道；见 [03_模型推理](docs/03_模型推理/README.md) |
 | 新硬件变体（双 CAN / 换相机） | `configs/cameras.example.toml` + [03_硬件信息](docs/00_环境配置/03_硬件信息.md) |
@@ -120,7 +120,7 @@ uv run piper-collect --help
 | `src/piper_collect/` | vendored 采集器：只读采样、双相机、数据集写入与校验 |
 | `scripts/` | 入口：`activate.sh`（source）、`lib.sh`（库）；`check/`（验收，只读）、`run/`（采集/训练）、`tools/`（维护） |
 | `tests/` | 离线回归（环境 / schema / 同步规则 / 采集器 / 采样时序 / 文档契约） |
-| `configs/` | 相机与本机配置的示例（真实配置不入库）、`tasks.yaml` |
+| `configs/` | 相机与本机配置的示例（真实配置不入库），不含任务登记表 |
 | `docs/` | 四阶段：`00_环境配置`、`01_数据采集`、`02_模型训练`、`03_模型推理`；导航见 `docs/README.md` |
 | `docs/命令参考/` | 每个脚本的参数、退出码与失败处理（脚本头部 `# docs:` 指向这里） |
 | `captures/` | 采集暂存区（git 忽略，仅保留占位） |

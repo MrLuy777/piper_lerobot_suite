@@ -21,7 +21,7 @@ scripts/check/devices.sh                   # 00/02 组装与上电（人工确�
 scripts/check/config.sh                    # 00/03 硬件信息（先填 configs/）
 scripts/check/can.sh                       # 00/04 CAN 链路
 scripts/check/probe.sh                     # 01/01 冒烟
-scripts/run/record.sh --episodes 3 --seconds 20
+scripts/run/record.sh          # 批次参数先写进 configs/local.env
 scripts/run/promote.sh <root> --expect-episodes 3   # 01/04 校验 + 归档
 ```
 

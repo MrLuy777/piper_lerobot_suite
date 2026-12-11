@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # docs: docs/命令参考/run-record.md
-# 采集示范数据：按 tasks.yaml 生成数据集根、repo-id 与 goal-sequence，确认后调用 piper-collect record。
+# 采集示范数据：按 --task/--goal-region/--layout-id 生成数据集根、repo-id 与 goal-sequence，确认后调用 piper-collect record。
 # 设计：只读采集（不使能、不回零）；路径自动递增，绝不复用已存在的数据集根。
 set -euo pipefail
 
@@ -13,10 +13,12 @@ usage() {
 用法：scripts/run/record.sh [选项]
 
 选项：
-  --task <名称>         任务键，默认 $PIPER_TASK
-  --episodes <N>        采集集数，默认 3
+  --task <短名>         目录名/task 文本，默认 $PIPER_TASK
+  --goal-region <区域>  left/center/right，默认 $PIPER_GOAL_REGION
+  --layout-id <名称>    布局标识，默认 $PIPER_LAYOUT_ID
+  --episodes <N>        采集集数，默认 $PIPER_EPISODES
   --seconds <秒>        每集时长，默认 $PIPER_EPISODE_SECONDS
-  --region-list <列表>  逗号分隔的目标区域，默认取 tasks.yaml
+  （默认值全部来自 configs/local.env，一般不用在命令行给）
   --can <名称>          CAN 接口，默认 $PIPER_CAN
   --dry-run             只打印采集计划，不打开相机、不创建数据集根
   --preview             采集时打开预览窗口
@@ -27,9 +29,10 @@ EOF
 }
 
 TASK="$PIPER_TASK"
-EPISODES=3
+EPISODES="${PIPER_EPISODES:-3}"
 SECONDS_PER_EPISODE="$PIPER_EPISODE_SECONDS"
-REGION_LIST=""
+GOAL_REGION="$PIPER_GOAL_REGION"
+LAYOUT_ID="$PIPER_LAYOUT_ID"
 CAN="$PIPER_CAN"
 DRY_RUN=0
 PREVIEW=0
@@ -67,13 +70,22 @@ while (($# > 0)); do
             SECONDS_PER_EPISODE="${1#*=}"
             shift
             ;;
-        --region-list)
-            [[ $# -ge 2 ]] || die "--region-list 需要一个逗号分隔的列表"
-            REGION_LIST="$2"
+        --goal-region)
+            [[ $# -ge 2 ]] || die "--goal-region 需要一个区域值"
+            GOAL_REGION="$2"
             shift 2
             ;;
-        --region-list=*)
-            REGION_LIST="${1#*=}"
+        --goal-region=*)
+            GOAL_REGION="${1#*=}"
+            shift
+            ;;
+        --layout-id)
+            [[ $# -ge 2 ]] || die "--layout-id 需要一个值"
+            LAYOUT_ID="$2"
+            shift 2
+            ;;
+        --layout-id=*)
+            LAYOUT_ID="${1#*=}"
             shift
             ;;
         --can)
@@ -115,42 +127,24 @@ need_uv
 need_venv
 need_cmd piper-collect
 
-# ── 任务定义与 region ──────────────────────────────────────────────────────
+# ── 任务文本与标注 ────────────────────────────────────────────────────────
 
-read_task "$TASK"
-TASK_LABEL="${TASK_DESCRIPTION:-$TASK}"
+[[ -n "$GOAL_REGION" ]] ||
+    die "缺少目标区域：在 configs/local.env 写 PIPER_GOAL_REGION=left|center|right，或用 --goal-region"
+GOAL_REGION="${GOAL_REGION//[[:space:]]/}"
+case "$GOAL_REGION" in
+    left | center | right) ;;
+    *) die "不支持的 --goal-region：$GOAL_REGION（只接受 left / center / right）" ;;
+esac
 
-if [[ -n "$TASK_EPISODE_SECONDS" ]] &&
-    ! awk -v actual="$SECONDS_PER_EPISODE" -v suggested="$TASK_EPISODE_SECONDS" 'BEGIN { exit !(actual == suggested) }'; then
-    say "提示：tasks.yaml 对 $TASK 的建议时长是 ${TASK_EPISODE_SECONDS}s，本次按 ${SECONDS_PER_EPISODE}s 录制。"
-fi
+[[ -n "$LAYOUT_ID" ]] ||
+    die "缺少布局标识：在 configs/local.env 写 PIPER_LAYOUT_ID，或用 --layout-id"
 
-REGION_SOURCE="tasks.yaml"
-if [[ -z "$REGION_LIST" ]]; then
-    REGION_LIST="$TASK_REGIONS_CSV"
-else
-    REGION_SOURCE="--region-list"
-fi
-
-IFS=',' read -r -a RAW_REGIONS <<<"$REGION_LIST"
-REGIONS=()
-for region in "${RAW_REGIONS[@]}"; do
-    region="${region//[[:space:]]/}"
-    [[ -n "$region" ]] || die "region 列表中有空项：$REGION_LIST"
-    case "$region" in
-        left | center | right) ;;
-        *) die "不支持的 region：$region（只接受 left / center / right）" ;;
-    esac
-    REGIONS+=("$region")
-done
-((${#REGIONS[@]} > 0)) || die "region 列表为空"
-
-# 循环补齐成严格等于 --episodes 的序列。
+# 整批同一个区域，补齐成严格等于 --episodes 的序列。
 GOALS=""
 for ((index = 0; index < EPISODES; index++)); do
-    goal="${REGIONS[$((index % ${#REGIONS[@]}))]}"
     ((index > 0)) && GOALS+=","
-    GOALS+="$goal"
+    GOALS+="$GOAL_REGION"
 done
 
 # ── 相机、路径与 repo-id ───────────────────────────────────────────────────
@@ -165,11 +159,13 @@ DATE_TAG=$(date +%Y%m%d)
 STAMP=$(date +%Y%m%d_%H%M)
 REPO_ID="local/${TASK}_${DATE_TAG}"
 
-RUN_SEQ=1
-ROOT="$PIPER_CAPTURES_DIR/${STAMP}_${TASK}_s${RUN_SEQ}"
+# 目录名 = <YYYYMMDD_HHMM>_<task>，不带 _s1；只有同一分钟内重复运行才追加 _s2、_s3，
+# 这样 promote 的旧格式解析能认出任务名，不会把序号并进任务名。
+ROOT="$PIPER_CAPTURES_DIR/${STAMP}_${TASK}"
+COLLISION=1
 while [[ -e "$ROOT" ]]; do
-    RUN_SEQ=$((RUN_SEQ + 1))
-    ROOT="$PIPER_CAPTURES_DIR/${STAMP}_${TASK}_s${RUN_SEQ}"
+    COLLISION=$((COLLISION + 1))
+    ROOT="$PIPER_CAPTURES_DIR/${STAMP}_${TASK}_s${COLLISION}"
 done
 
 # ── 组装命令 ───────────────────────────────────────────────────────────────
@@ -182,7 +178,7 @@ CMD=(
     --episodes "$EPISODES"
     --episode-seconds "$SECONDS_PER_EPISODE"
     --goal-sequence "$GOALS"
-    --task "$TASK_LABEL"
+    --task "$TASK"
     --external-camera "$CAM_EXT"
     --wrist-camera "$CAM_WRI"
     --width "$CAM_WIDTH"
@@ -192,12 +188,14 @@ CMD=(
 )
 ((DRY_RUN == 1)) && CMD+=(--dry-run)
 ((PREVIEW == 1)) && CMD+=(--preview)
+CMD+=(--layout-id "$LAYOUT_ID")
 
 echo
-say "任务：$TASK（$TASK_DESCRIPTION）"
+say "任务：$TASK（同时作为数据集 task 文本与目录名）"
 say "集数：$EPISODES，每集 ${SECONDS_PER_EPISODE}s；采样率 ${PIPER_FPS}fps；CAN=$CAN"
-say "目标序列：$GOALS（来源：$REGION_SOURCE）"
+say "目标区域：$GOAL_REGION（全批同一值）"
 say "数据集根：$ROOT"
+say "布局标识：$LAYOUT_ID"
 say "repo-id：$REPO_ID"
 ((DRY_RUN == 1)) && say "模式：dry-run（不打开相机、不创建数据集根）"
 ((PREVIEW == 1)) && say "预览：开启（会独占两路相机）"
@@ -213,16 +211,25 @@ printf '  - 每集开始前先小幅带动主臂和夹爪，让 leader 产生控
 printf '  - 录制中 [s]ave / [r]edo / [q]uit；只有 s 会写入数据集。\n'
 printf '  - Ctrl+C 丢弃当前集；数据集根创建后不要复用。\n\n'
 
-if ! read -r -p "确认执行以上命令？直接回车执行，输入 n 取消： " answer; then
+if ((DRY_RUN == 1)); then
+    say "dry-run：不需要批次确认。"
+elif ! read -r -p "手打批次名 $TASK 确认（输入 n 取消）： " answer; then
     say "未读取到确认（输入已结束），已取消采集。"
     exit 0
+else
+    case "$answer" in
+        "$TASK")
+            ;;
+        n | N | q | Q | quit | QUIT | no | NO)
+            say "已取消，未启动采集。"
+            exit 0
+            ;;
+        *)
+            printf '[错误] 批次名不匹配（期望 %s，输入 %s），已取消采集。\n' "$TASK" "$answer" >&2
+            exit 1
+            ;;
+    esac
 fi
-case "${answer,,}" in
-    n | no | q | quit)
-        say "已取消，未启动采集。"
-        exit 0
-        ;;
-esac
 
 if ((DRY_RUN == 0)); then
     mkdir -p "$PIPER_CAPTURES_DIR" || die "无法创建采集暂存目录：$PIPER_CAPTURES_DIR"
