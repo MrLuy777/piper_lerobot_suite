@@ -157,8 +157,10 @@ say "开始训练（ACCELERATE_MIXED_PRECISION=bf16；日志：$TRAIN_LOG）…"
 set +e
 # 用 tee 把 stdout/stderr 落到 train.log；退出码必须取 PIPESTATUS[0]，
 # 否则会被 tee 的 0 覆盖，训练失败也会被记成成功。
-ACCELERATE_MIXED_PRECISION=bf16 uv run --no-sync lerobot-train --config_path="$RESOLVED" 2>&1 |
-    tee "$TRAIN_LOG"
+# 走本仓垫片而不是 lerobot-train：垫片只把指标行的步数改成精确值（上游会压成 1K/2K），
+# 其余行为与 lerobot-train 一致，参数也完全透传。
+ACCELERATE_MIXED_PRECISION=bf16 uv run --no-sync python "$REPO/scripts/lib/train_entry.py" \
+    --config_path="$RESOLVED" 2>&1 | tee "$TRAIN_LOG"
 STATUS=${PIPESTATUS[0]}
 set -e
 FINISHED_AT=$(date -Iseconds)

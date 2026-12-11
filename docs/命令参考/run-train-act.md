@@ -65,10 +65,13 @@ scripts/run/train_act.sh             # 切分 → 校验 → 训练 → 写 mani
 4. 生成 `resolved_config.yaml`：`_run` 剥离，注入 `dataset.root`、`output_dir`、`steps`、
    `batch_size`、`policy.repo_id`
 5. **闸门**：`scripts/check/dataset.sh <训练根>`，不通过立即退出，不写任何训练产物
-6. `ACCELERATE_MIXED_PRECISION=bf16 lerobot-train --config_path=<resolved_config.yaml>`；
+6. `ACCELERATE_MIXED_PRECISION=bf16 python scripts/lib/train_entry.py --config_path=<resolved_config.yaml>`
+   （垫片透传给 `lerobot-train`，唯一差别是指标行打印精确步数）；
    配置里的 `output_dir` 指向 `<输出目录>/train_out`——上游 `validate()` 要求该目录不存在，
    而本脚本的产物（配置、日志、manifest）要留在输出目录里，所以分层；
-   同时把输出 tee 到 `train.log`，退出码取 `PIPESTATUS[0]`，不被 tee 覆盖
+   同时把输出 tee 到 `train.log`，退出码取 `PIPESTATUS[0]`，不被 tee 覆盖。
+   走垫片是因为上游 `format_big_number(precision=0)` 会把 1200/1600/2000/2400 都压成 `1K`/`2K`，
+   日志无法与 checkpoint 目录对账；垫片只替换 `lerobot.utils.logging_utils` 里的这一个函数
 7. 写 `train_manifest.json`（训练失败也写，`exit_code` 记真实值，并指向 `train.log`）
 
 ## 退出码
