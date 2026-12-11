@@ -14,7 +14,7 @@ usage() {
 
 选项：
   --expect-episodes <N>   传给校验器，集数不符即拒绝归档
-  --task <名称>           覆盖从目录名推断的任务名
+  --task <名称>           覆盖从数据集 meta 读到的任务名
   --name <名称>           覆盖归档名，默认沿用暂存目录名
   --dry-run               只校验并打印目标路径，不移动
   -h, --help              显示本帮助并退出
@@ -92,24 +92,30 @@ if [[ -n "$EXPECT" && ! "$EXPECT" =~ ^[1-9][0-9]*$ ]]; then
     die "--expect-episodes 必须是正整数，当前为：$EXPECT"
 fi
 
-# ── 从暂存目录名推断任务与归档名 ───────────────────────────────────────────
-# 归档名默认沿用整个暂存目录名 <YYYYMMDD>_<HHMM>_<task>，两处名字一一对应，
-# 不用再记「_sN 是第几次」。同一分钟内重跑追加的 _s<N> 只从任务名里剥掉。
+# ── 任务名取数据集自述，归档名沿用整个暂存目录名 ───────────────────────────
+# 暂存目录名是 <YYYYMMDD>_<HHMM>_<task>_<layout_id>，布局后缀让目录名无法再切出任务名，
+# 所以任务名改读 meta/piper_collection.json（采集时自己写的）。
 base="$(basename "$ROOT")"
-if [[ "$base" =~ ^[0-9]{8}_[0-9]{4}_(.+)_s([0-9]+)$ ]]; then
-    INFER_TASK="${BASH_REMATCH[1]}"
-elif [[ "$base" =~ ^[0-9]{8}_[0-9]{4}_(.+)$ ]]; then
-    INFER_TASK="${BASH_REMATCH[1]}"
-else
-    INFER_TASK=""
+
+if [[ -z "$TASK" ]]; then
+    need_uv
+    need_venv
+    META_OUT="$(uv run --no-sync python "$REPO/scripts/lib/dataset_meta.py" "$ROOT")" ||
+        die "无法读取数据集 meta：$ROOT（用 --task 显式指定）"
+    while IFS='=' read -r key value; do
+        [[ -n "$key" ]] || continue
+        case "$key" in
+            META_TASK) TASK="$value" ;;
+            META_LAYOUT_ID | META_EPISODES | META_FRAMES | META_SCHEMA) ;;
+            *) die "数据集 meta 返回未知键：$key" ;;
+        esac
+    done <<<"$META_OUT"
 fi
 
-if [[ -z "$TASK" || -z "$NAME" ]]; then
-    [[ -n "$INFER_TASK" ]] ||
-        die "无法从目录名推断任务：$base（用 --task/--name 显式指定）"
-    TASK="${TASK:-$INFER_TASK}"
-    NAME="${NAME:-$base}"
-fi
+[[ -n "$TASK" ]] || die "无法确定任务名：$ROOT 的 meta 缺 task，用 --task 指定"
+[[ "$TASK" =~ ^[A-Za-z0-9_.-]+$ ]] ||
+    die "任务名只能包含字母、数字、下划线、点和连字符：$TASK"
+NAME="${NAME:-$base}"
 
 TARGET="$PIPER_DATA_DIR/$TASK/$NAME"
 TARGET_REAL="$(realpath -m "$TARGET")"

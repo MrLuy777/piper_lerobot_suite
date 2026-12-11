@@ -139,6 +139,9 @@ esac
 
 [[ -n "$LAYOUT_ID" ]] ||
     die "缺少布局标识：在 configs/local.env 写 PIPER_LAYOUT_ID，或用 --layout-id"
+# 布局标识会进目录名，必须能当路径用
+[[ "$LAYOUT_ID" =~ ^[A-Za-z0-9_.-]+$ ]] ||
+    die "布局标识只能包含字母、数字、下划线、点和连字符：$LAYOUT_ID"
 
 # 整批同一个区域，补齐成严格等于 --episodes 的序列。
 GOALS=""
@@ -159,13 +162,13 @@ DATE_TAG=$(date +%Y%m%d)
 STAMP=$(date +%Y%m%d_%H%M)
 REPO_ID="local/${TASK}_${DATE_TAG}"
 
-# 目录名 = <YYYYMMDD_HHMM>_<task>，不带 _s1；只有同一分钟内重复运行才追加 _s2、_s3，
-# 这样 promote 的旧格式解析能认出任务名，不会把序号并进任务名。
-ROOT="$PIPER_CAPTURES_DIR/${STAMP}_${TASK}"
+# 目录名 = <YYYYMMDD_HHMM>_<task>_<layout_id>；带布局是因为同一任务会换布局（Green/Yellow…），
+# 只看日期+任务名分不清批次。同一分钟内重跑追加 _s2、_s3。
+ROOT="$PIPER_CAPTURES_DIR/${STAMP}_${TASK}_${LAYOUT_ID}"
 COLLISION=1
 while [[ -e "$ROOT" ]]; do
     COLLISION=$((COLLISION + 1))
-    ROOT="$PIPER_CAPTURES_DIR/${STAMP}_${TASK}_s${COLLISION}"
+    ROOT="$PIPER_CAPTURES_DIR/${STAMP}_${TASK}_${LAYOUT_ID}_s${COLLISION}"
 done
 
 # ── 组装命令 ───────────────────────────────────────────────────────────────

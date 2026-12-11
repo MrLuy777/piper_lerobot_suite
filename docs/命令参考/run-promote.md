@@ -22,22 +22,23 @@ scripts/run/promote.sh captures/20261210_2030_pickcube --dry-run
 |---|---|
 | `<数据集根>` | 必填；`run/record.sh` 结束时打印的 root |
 | `--expect-episodes <N>` | 传给校验器，集数不符即拒绝归档 |
-| `--task <名称>` | 覆盖从目录名推断的任务名（归档目录的上一层） |
+| `--task <名称>` | 覆盖从 `meta/piper_collection.json` 读到的任务名（归档目录的上一层） |
 | `--name <名称>` | 覆盖归档名，默认沿用整个暂存目录名 |
 | `--dry-run` | 只校验并打印目标路径，不移动 |
 | `-h, --help` | 显示帮助并退出 |
 
 ## 命名推断
 
-暂存目录名形如 `<YYYYMMDD>_<HHMM>_<task>`（同一分钟内重跑会在末尾追加 `_s<N>`）。
-任务名从目录名里推断，`_s<N>` 会被剥掉不并入任务名；归档名默认**整个暂存目录名**：
+任务名**不**从目录名推断：暂存目录名是 `<YYYYMMDD>_<HHMM>_<task>_<layout_id>`，
+布局后缀让目录名切不出任务名。归档时读数据集自述的 `meta/piper_collection.json`
+（采集器写的 `task` / `layout_id`）；归档名默认**整个暂存目录名**：
 
 ```
-captures/20261211_1751_PickCubeFromCenter
-  → <PIPER_DATA_DIR>/PickCubeFromCenter/20261211_1751_PickCubeFromCenter
+captures/20261211_1751_PickCubeFromCenter_Green
+  → <PIPER_DATA_DIR>/PickCubeFromCenter/20261211_1751_PickCubeFromCenter_Green
 ```
 
-推断失败（目录名不合格式）时报错，用 `--task` / `--name` 显式指定。
+`meta` 缺失或没有 `task` 时报错，用 `--task` 显式指定。
 
 ## 退出码
 

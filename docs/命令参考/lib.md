@@ -45,6 +45,10 @@ stdout 为 `KEY=VALUE`，shell 按白名单赋值（不 eval）。
 - `cameras.toml`：必须有 `[external]` / `[wrist]` 两段和 `path`、`width`、`height`、`fps`；
   两段的 `width/height/fps` 必须一致（采集器只有一组取图参数）。
 
+[scripts/lib/dataset_meta.py](../../scripts/lib/dataset_meta.py) 走另一条路：读数据集自己的
+`meta/piper_collection.json` 与 `meta/info.json`，输出 `META_TASK` / `META_LAYOUT_ID` /
+`META_EPISODES` / `META_FRAMES` / `META_SCHEMA`。归档时任务名以它为准，不从目录名猜。
+
 `config_reader.py` 退出码：`0` 成功、`2` 文件或语法错误、`3` 字段不合法。
 
 ## 示例

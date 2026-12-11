@@ -24,7 +24,7 @@ scripts/run/record.sh --episodes 2         # 冒烟：只采 2 集
 |---|---|
 | `--task <短名>` | 暂存目录名 + repo-id + 数据集 `task` 文本，默认 `PIPER_TASK`；只允许字母、数字、`_`、`.`、`-` |
 | `--goal-region <区域>` | → `goal_region`，默认 `PIPER_GOAL_REGION`；`left`/`center`/`right`，整批同一值 |
-| `--layout-id <名称>` | → `layout_id`，默认 `PIPER_LAYOUT_ID` |
+| `--layout-id <名称>` | → `layout_id`，默认 `PIPER_LAYOUT_ID`；也会进暂存目录名，只允许字母、数字、`_`、`.`、`-` |
 | `--episodes <N>` | 集数，默认 `PIPER_EPISODES`；必须是正整数 |
 | `--seconds <秒>` | 每集固定录制时长，默认 `PIPER_EPISODE_SECONDS` |
 
@@ -39,7 +39,7 @@ scripts/run/record.sh --episodes 2         # 冒烟：只采 2 集
 
 | 项 | 规则 |
 |---|---|
-| 数据集根 | `<PIPER_CAPTURES_DIR>/<YYYYMMDD_HHMM>_<task>`；同一分钟内重复运行时追加 `_s2`、`_s3` |
+| 数据集根 | `<PIPER_CAPTURES_DIR>/<YYYYMMDD_HHMM>_<task>_<layout_id>`；同一分钟内重复运行时追加 `_s2`、`_s3` |
 | repo-id | `local/<task>_<YYYYMMDD>` |
 | goal-sequence | `--goal-region` 重复补齐，条目数严格等于 `--episodes` |
 | task 标签 | 同 `--task`（ACT 不读语言，`task` 只是标注） |
