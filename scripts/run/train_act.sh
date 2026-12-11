@@ -150,12 +150,16 @@ if ((CHECK_STATUS != 0)); then
 fi
 
 # ── 4) 训练 ───────────────────────────────────────────────────────────────
+TRAIN_LOG="$OUT_DIR/train.log"
 STARTED_AT=$(date -Iseconds)
 echo
-say "开始训练（ACCELERATE_MIXED_PRECISION=bf16）…"
+say "开始训练（ACCELERATE_MIXED_PRECISION=bf16；日志：$TRAIN_LOG）…"
 set +e
-ACCELERATE_MIXED_PRECISION=bf16 uv run --no-sync lerobot-train --config_path="$RESOLVED"
-STATUS=$?
+# 用 tee 把 stdout/stderr 落到 train.log；退出码必须取 PIPESTATUS[0]，
+# 否则会被 tee 的 0 覆盖，训练失败也会被记成成功。
+ACCELERATE_MIXED_PRECISION=bf16 uv run --no-sync lerobot-train --config_path="$RESOLVED" 2>&1 |
+    tee "$TRAIN_LOG"
+STATUS=${PIPESTATUS[0]}
 set -e
 FINISHED_AT=$(date -Iseconds)
 
@@ -168,6 +172,7 @@ export M_TRAIN_ROOT="$TRAIN_ROOT"
 export M_VAL_ROOT="$VAL_ROOT"
 export M_OUT_DIR="$OUT_DIR"
 export M_TRAIN_OUT="$TRAIN_OUT"
+export M_TRAIN_LOG="$TRAIN_LOG"
 export M_RESOLVED="$RESOLVED"
 export M_CONFIG="$CONFIG"
 export M_STEPS="$RUN_STEPS"
@@ -234,6 +239,7 @@ manifest = {
     },
     "output_dir": os.environ["M_OUT_DIR"],
     "train_output": os.environ["M_TRAIN_OUT"],
+    "train_log": os.environ["M_TRAIN_LOG"],
     "git": {
         "commit": run(["git", "rev-parse", "--short", "HEAD"], cwd=repo),
         "dirty": bool(run(["git", "status", "--porcelain"], cwd=repo)),

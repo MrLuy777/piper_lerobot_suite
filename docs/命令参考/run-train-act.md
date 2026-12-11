@@ -44,6 +44,7 @@ scripts/run/train_act.sh             # 切分 → 校验 → 训练 → 写 mani
 ├── resolved_config.yaml     # 剥掉 _run 后交给 lerobot 的最终配置
 ├── train_manifest.json      # 这次训练的身份证
 ├── dataset_check.log        # 数据集校验输出
+├── train.log                # 训练全过程 stdout/stderr（上游本身不写日志文件）
 ├── train_out/               # 交给 lerobot 的目录：checkpoints、训练状态
 └── split/
     ├── train/               # 仅在 val_episodes 非空时生成
@@ -66,8 +67,9 @@ scripts/run/train_act.sh             # 切分 → 校验 → 训练 → 写 mani
 5. **闸门**：`scripts/check/dataset.sh <训练根>`，不通过立即退出，不写任何训练产物
 6. `ACCELERATE_MIXED_PRECISION=bf16 lerobot-train --config_path=<resolved_config.yaml>`；
    配置里的 `output_dir` 指向 `<输出目录>/train_out`——上游 `validate()` 要求该目录不存在，
-   而本脚本的产物（配置、日志、manifest）要留在输出目录里，所以分层
-7. 写 `train_manifest.json`（训练失败也写，`exit_code` 记真实值）
+   而本脚本的产物（配置、日志、manifest）要留在输出目录里，所以分层；
+   同时把输出 tee 到 `train.log`，退出码取 `PIPESTATUS[0]`，不被 tee 覆盖
+7. 写 `train_manifest.json`（训练失败也写，`exit_code` 记真实值，并指向 `train.log`）
 
 ## 退出码
 
