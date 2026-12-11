@@ -4,7 +4,10 @@ docs: docs/命令参考/run-train-act.md
 
 用法：
     train_config.py run <act.yaml>
-    train_config.py render <act.yaml> <输出 yaml> <dataset_root> <output_dir>
+    train_config.py render <act.yaml> <输出 yaml> <源数据集根> <训练根> <output_dir>
+
+`val_episodes` 的索引是相对**源数据集**的，所以 render 要用源根校验、用训练根训练
+（切分后训练根少几集，拿它校验 val 索引必然越界）。
 
 `_run` 是本仓字段，draccus 不认识，render 会把它剥掉再交给 lerobot。
 退出码：0 成功；2 用法或读文件失败；3 字段不合法。
@@ -153,15 +156,19 @@ def cmd_run(path: Path) -> int:
     return 0
 
 
-def cmd_render(path: Path, out_path: Path, dataset_root: str, output_dir: str) -> int:
+def cmd_render(
+    path: Path, out_path: Path, source_root: str, train_root: str, output_dir: str
+) -> int:
     data, run = _load(path)
-    values = _resolve(run, dataset_root=dataset_root)
+    values = _resolve(run, dataset_root=source_root)
 
     data.pop("_run", None)
     dataset = data.get("dataset")
     if not isinstance(dataset, dict):
         dataset = {}
-    dataset["root"] = str(Path(dataset_root))
+    # root 指本地目录，repo_id 只是标签/缓存键，但 DatasetConfig 要求必填
+    dataset["repo_id"] = f"local/{values['task']}"
+    dataset["root"] = str(Path(train_root))
     data["dataset"] = dataset
     data["output_dir"] = str(Path(output_dir))
     data["steps"] = values["steps"]
@@ -183,7 +190,9 @@ def cmd_render(path: Path, out_path: Path, dataset_root: str, output_dir: str) -
 
 def main(argv: list[str]) -> int:
     if len(argv) < 2:
-        return _fail("用法：train_config.py run <act.yaml> | render <act.yaml> <out> <root> <output_dir>", 2)
+        return _fail(
+            "用法：train_config.py run <act.yaml> | render <act.yaml> <out> <源根> <训练根> <output_dir>", 2
+        )
     command, *rest = argv
 
     try:
@@ -192,9 +201,12 @@ def main(argv: list[str]) -> int:
                 return _fail("用法：train_config.py run <act.yaml>", 2)
             return cmd_run(Path(rest[0]))
         if command == "render":
-            if len(rest) != 4:
-                return _fail("用法：train_config.py render <act.yaml> <输出 yaml> <dataset_root> <output_dir>", 2)
-            return cmd_render(Path(rest[0]), Path(rest[1]), rest[2], rest[3])
+            if len(rest) != 5:
+                return _fail(
+                    "用法：train_config.py render <act.yaml> <输出 yaml> <源数据集根> <训练根> <output_dir>",
+                    2,
+                )
+            return cmd_render(Path(rest[0]), Path(rest[1]), rest[2], rest[3], rest[4])
     except ValueError as exc:
         return _fail(f"[错误] {exc}", 3)
     except OSError as exc:

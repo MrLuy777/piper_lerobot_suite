@@ -26,6 +26,8 @@ _run:
 policy:
   type: act
   device: cuda
+  # 上游默认 true：不关它，训练跑完会尝试往 Hub 推模型并以 401 失败
+  push_to_hub: false
   # chunk_size / n_action_steps 与实机执行窗口绑定，改之前先看 docs/03_模型推理
   chunk_size: 50
   n_action_steps: 5

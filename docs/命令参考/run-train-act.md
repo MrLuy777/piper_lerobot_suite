@@ -44,6 +44,7 @@ scripts/run/train_act.sh             # 切分 → 校验 → 训练 → 写 mani
 ├── resolved_config.yaml     # 剥掉 _run 后交给 lerobot 的最终配置
 ├── train_manifest.json      # 这次训练的身份证
 ├── dataset_check.log        # 数据集校验输出
+├── train_out/               # 交给 lerobot 的目录：checkpoints、训练状态
 └── split/
     ├── train/               # 仅在 val_episodes 非空时生成
     └── val/
@@ -63,7 +64,9 @@ scripts/run/train_act.sh             # 切分 → 校验 → 训练 → 写 mani
 4. 生成 `resolved_config.yaml`：`_run` 剥离，注入 `dataset.root`、`output_dir`、`steps`、
    `batch_size`、`policy.repo_id`
 5. **闸门**：`scripts/check/dataset.sh <训练根>`，不通过立即退出，不写任何训练产物
-6. `ACCELERATE_MIXED_PRECISION=bf16 lerobot-train --config_path=<resolved_config.yaml>`
+6. `ACCELERATE_MIXED_PRECISION=bf16 lerobot-train --config_path=<resolved_config.yaml>`；
+   配置里的 `output_dir` 指向 `<输出目录>/train_out`——上游 `validate()` 要求该目录不存在，
+   而本脚本的产物（配置、日志、manifest）要留在输出目录里，所以分层
 7. 写 `train_manifest.json`（训练失败也写，`exit_code` 记真实值）
 
 ## 退出码
@@ -80,6 +83,7 @@ scripts/run/train_act.sh             # 切分 → 校验 → 训练 → 写 mani
 - `val 索引越界` → 索引是 0-based，范围 `0..集数-1`；合并多组数据后索引会全局重排，需按新数据集重选；
 - `数据集校验未通过` → 见输出目录里的 `dataset_check.log`，先修数据，不要绕过闸门；
 - 训练中途 OOM → 改 `_run.batch_size`，不要改命令行；
+- 末尾报 `401` / `create_repo` → `policy.push_to_hub` 被打开，本仓固定 `false`，不要改；
 - `manifest 写入失败` → 权重已产出，只影响可追溯性，检查输出目录权限。
 
 ## 所属步骤

@@ -99,6 +99,9 @@ VAL_ROOT=""
     TRAIN_ROOT="$SPLIT_DIR/train"
     VAL_ROOT="$SPLIT_DIR/val"
 }
+# lerobot 的 validate() 要求 output_dir 不存在，所以本脚本的产物留在 OUT_DIR，
+# 交给 lerobot 的目录是它的子目录 train_out/。
+TRAIN_OUT="$OUT_DIR/train_out"
 RESOLVED="$OUT_DIR/resolved_config.yaml"
 
 echo
@@ -128,8 +131,10 @@ if [[ -n "$RUN_VAL_EPISODES" ]]; then
 fi
 
 # ── 2) 生成交给 lerobot 的净化配置 ─────────────────────────────────────────
+# render 用源根校验 val 索引、用切分后的训练根训练
 uv run --no-sync python "$REPO/scripts/lib/train_config.py" render \
-    "$CONFIG" "$RESOLVED" "$TRAIN_ROOT" "$OUT_DIR" || die "生成训练配置失败"
+    "$CONFIG" "$RESOLVED" "$RUN_DATASET_ROOT" "$TRAIN_ROOT" "$TRAIN_OUT" ||
+    die "生成训练配置失败"
 say "配置：$RESOLVED"
 
 # ── 3) 闸门：数据集校验 ────────────────────────────────────────────────────
@@ -162,6 +167,7 @@ export M_DATASET="$RUN_DATASET_ROOT"
 export M_TRAIN_ROOT="$TRAIN_ROOT"
 export M_VAL_ROOT="$VAL_ROOT"
 export M_OUT_DIR="$OUT_DIR"
+export M_TRAIN_OUT="$TRAIN_OUT"
 export M_RESOLVED="$RESOLVED"
 export M_CONFIG="$CONFIG"
 export M_STEPS="$RUN_STEPS"
@@ -227,6 +233,7 @@ manifest = {
         "batch_size": int(os.environ["M_BATCH_SIZE"]),
     },
     "output_dir": os.environ["M_OUT_DIR"],
+    "train_output": os.environ["M_TRAIN_OUT"],
     "git": {
         "commit": run(["git", "rev-parse", "--short", "HEAD"], cwd=repo),
         "dirty": bool(run(["git", "status", "--porcelain"], cwd=repo)),
@@ -245,8 +252,8 @@ PY
 
 echo
 if ((STATUS == 0)); then
-    say "训练完成：$OUT_DIR"
-    say "复现依据：resolved_config.yaml + train_manifest.json"
+    say "训练完成：$TRAIN_OUT"
+    say "复现依据：resolved_config.yaml + train_manifest.json（都在 $OUT_DIR）"
     say "下一步：离线审计（首步误差 vs hold 基线），过线才谈实机。"
 else
     printf '[错误] 训练失败，退出码 %s；产物与 manifest 仍在 %s\n' "$STATUS" "$OUT_DIR" >&2
