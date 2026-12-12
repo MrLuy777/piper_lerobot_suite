@@ -277,7 +277,7 @@ class FakePolicy:
         pass
 
 
-def run_shadow_episode(tmp_path, monkeypatch, source_age=0.0, first_delay=0.0):
+def run_shadow_episode(tmp_path, monkeypatch, source_age=0.0, first_delay=0.0, window=2):
     monkeypatch.setattr(infer, "predict", lambda *args, **kwargs: (np.zeros(7), 1.0, True))
     args = infer.parse_args(
         [
@@ -303,6 +303,7 @@ def run_shadow_episode(tmp_path, monkeypatch, source_age=0.0, first_delay=0.0):
         grabbers={"external": FakeGrabber(first_delay), "wrist": FakeGrabber()},
         jsonl=jsonl,
         run_dir=tmp_path,
+        window=window,
     )
     try:
         return infer.run_episode(session, 0, None)
@@ -369,3 +370,14 @@ def test_infer_sh_passes_all_args_through():
     text = INFER_SH.read_text(encoding="utf-8")
     assert 'ARGS+=("$@")' in text
     assert "VALUE_OPTS" not in text
+
+
+def test_first_chunk_and_hit_positions_are_reported(tmp_path, monkeypatch):
+    """影子只判第一个 chunk；限幅触发位置要能看出集中在块首。"""
+    result = run_shadow_episode(tmp_path, monkeypatch)
+    assert result["first_chunk"]["steps"] == 2
+    assert len(result["first_chunk"]["mean"]) == 7
+    hits = result["clip"]["hit_positions"]
+    assert len(hits) == 2
+    assert sum(hits) == result["clip"]["step_steps"]
+    assert result["action"]["steps"] == 6

@@ -98,10 +98,11 @@ scripts/run/infer.sh --checkpoint "$CK" --execute --episodes 5 --label success
 - `infer_summary.json`：`mode`、`checkpoint`、`dataset`、`device`、`fps`、`chunk_size`、
   `n_action_steps`、`limits`、`dataset_action_band`（数据集 action 的 `q01`/`q99`）、
   `episodes[]`（`steps`、`ach_fps`、`predict_ms{p50,p95,max}`、`late_steps`（跳过的控制拍数，
-  不是超时次数）、`refill_steps`、`clip`、`action`、`cmd`、`stop_reason`、`stop_detail`、
-  `success`）、
-  `success_rate`。`action` / `cmd` 是逐维 `min`/`max`/`mean`/`std` 与 `outside_q01_q99`
-  （越出数据集 q01–q99 的步数）；两组影子的对比判据见
+  不是超时次数）、`refill_steps`、`clip`（含 `hit_positions`：限幅触发落在 chunk 内第几帧）、
+  `action`、`first_chunk`、`cmd`、`stop_reason`、`stop_detail`、`success`）、`success_rate`。
+  `action` / `first_chunk` / `cmd` 都是逐维 `min`/`max`/`mean`/`std` 与 `outside_q01_q99`
+  （越出数据集 q01–q99 的步数）。影子只判 `first_chunk`：从第 2 个 chunk 起 state 冻结、
+  episode 时间还在走，属分布外输入；两组影子的对比判据见
   [04_实机推理 3.1](../03_模型推理/04_实机推理.md)。
 - `episode<N>.mp4`：只在 `--record` 时生成。
 

@@ -645,6 +645,7 @@ class Session:
     jsonl: object
     run_dir: Path
     band: dict | None = None
+    window: int = 1
 
 
 def ask_label(args):
@@ -693,6 +694,8 @@ def run_episode(session: Session, episode: int, base_command: list[float] | None
     last_send = episode_wall
     gripper_sent = None
     gripper_sent_at = 0.0
+    window = max(int(session.window), 1)
+    hit_positions = [0] * window
     clip_limit_steps = 0
     clip_step_steps = 0
     streak = 0
@@ -769,6 +772,7 @@ def run_episode(session: Session, episode: int, base_command: list[float] | None
             )
             if step_hits:
                 clip_step_steps += 1
+                hit_positions[steps % window] += 1
                 streak += 1
                 max_streak = max(max_streak, streak)
             else:
@@ -888,8 +892,13 @@ def run_episode(session: Session, episode: int, base_command: list[float] | None
             "limit_steps": clip_limit_steps,
             "step_steps": clip_step_steps,
             "max_streak": max_streak,
+            "hit_positions": hit_positions,
         },
         "action": action_statistics(action_rows, session.band) if action_rows else None,
+        # 影子只有第一个 chunk 是可判的：之后 state 冻结、episode_time 还在走，属于分布外输入
+        "first_chunk": (
+            action_statistics(action_rows[:window], session.band) if action_rows else None
+        ),
         "cmd": action_statistics(cmd_rows, session.band) if cmd_rows else None,
         "stop_reason": stop_reason,
         "stop_detail": stop_detail,
@@ -1112,6 +1121,7 @@ def run(args) -> int:
                     jsonl=jsonl,
                     run_dir=run_dir,
                     band=band,
+                    window=int(policy.config.n_action_steps),
                 ),
                 episode,
                 base_command,
