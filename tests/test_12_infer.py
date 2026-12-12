@@ -381,3 +381,16 @@ def test_first_chunk_and_hit_positions_are_reported(tmp_path, monkeypatch):
     assert len(hits) == 2
     assert sum(hits) == result["clip"]["step_steps"]
     assert result["action"]["steps"] == 6
+
+
+def test_adaptive_speed_fills_the_control_period():
+    # 30 Hz、100% = 3.0 rad/s：0.003 rad 正好一个周期走完 → 3%
+    assert infer.adaptive_speed(0.003, 1 / 30) == 3
+    # 单步限幅上限 0.05 rad → 50%
+    assert infer.adaptive_speed(0.05, 1 / 30) == 50
+    # 位移太小落到下限，太大夹到上限
+    assert infer.adaptive_speed(0.0001, 1 / 30) == 3
+    assert infer.adaptive_speed(0.2, 1 / 30) == 100
+    # 余量系数与 --speed 上限
+    assert infer.adaptive_speed(0.003, 1 / 30, gain=2.0) == 6
+    assert infer.adaptive_speed(0.05, 1 / 30, high=20) == 20

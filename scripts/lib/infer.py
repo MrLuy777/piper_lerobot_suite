@@ -100,7 +100,25 @@ def parse_args(argv=None):
     parser.add_argument("--captures-dir", default=None, help="运行目录的父目录，默认 captures/")
     parser.add_argument("--run-dir", default=None, help="显式指定运行目录")
 
-    parser.add_argument("--speed", type=int, default=50, help="固件速度百分比，默认 50")
+    parser.add_argument(
+        "--speed-mode",
+        default="auto",
+        choices=("auto", "fixed"),
+        help="auto：每拍按本拍位移算速度，让固件用满一个控制周期；fixed：固定 --speed",
+    )
+    parser.add_argument(
+        "--speed", type=int, default=50, help="fixed 模式的目标速度；auto 模式下作为上限，默认 50"
+    )
+    parser.add_argument("--speed-min", type=int, default=3, help="auto 模式的速度下限，默认 3")
+    parser.add_argument(
+        "--speed-gain", type=float, default=1.0, help="auto 模式的速度余量系数，默认 1.0"
+    )
+    parser.add_argument(
+        "--max-joint-spd",
+        type=float,
+        default=3.0,
+        help="固件 100%% 速度对应的关节上限 rad/s，默认 3.0（换算见 run-pose 文档）",
+    )
     parser.add_argument("--state-timeout", type=float, default=STATE_TIMEOUT_S)
     parser.add_argument(
         "--wait-fresh", type=float, default=2.0, help="开跑前等第一帧新鲜 state 的时限 s"
@@ -130,6 +148,14 @@ def parse_args(argv=None):
         parser.error("--state-timeout / --camera-timeout 必须大于 0")
     if args.max_clip_streak < 0:
         parser.error("--max-clip-streak 不能为负")
+    if not 0 <= args.speed_min <= 100:
+        parser.error("--speed-min 必须在 0–100 之间")
+    if not 0 < args.speed <= 100:
+        parser.error("--speed 必须在 1–100 之间")
+    if args.max_joint_spd <= 0:
+        parser.error("--max-joint-spd 必须大于 0")
+    if args.speed_gain <= 0:
+        parser.error("--speed-gain 必须大于 0")
     if not args.plan:
         for name in ("external_camera", "wrist_camera"):
             if not getattr(args, name):
@@ -245,6 +271,26 @@ def action_statistics(rows, band: dict | None = None) -> dict:
         outside = ((array < low) | (array > high)).sum(axis=0)
         result["outside_q01_q99"] = [int(value) for value in outside]
     return result
+
+
+def adaptive_speed(
+    step_rad: float,
+    period: float,
+    max_joint_spd: float = 3.0,
+    gain: float = 1.0,
+    low: int = 3,
+    high: int = 100,
+) -> int:
+    """让固件正好用满一个控制周期走完这一拍。
+
+    固件对每个目标都做「加速 → 到位 → 停」：速度给大了，几十毫秒就走完、剩下时间站着等
+    下一帧，整段运动就是控制频率的冲停（GOTO 的顿挫是同一机制，见 7468869）；速度给小了
+    又追不上。每拍按 step/(上限速度 × 周期) 折算百分比，夹在 [low, high]。
+    """
+    if period <= 0 or max_joint_spd <= 0:
+        return int(high)
+    percent = float(step_rad) / (max_joint_spd * period) * 100.0 * gain
+    return int(min(max(round(percent), int(low)), int(high)))
 
 
 # ── 动作流的三组填法 ──────────────────────────────────────────────────────
@@ -783,9 +829,26 @@ def run_episode(session: Session, episode: int, base_command: list[float] | None
 
             action_rows.append([float(value) for value in action])
             cmd_rows.append([float(value) for value in command])
+            step_size = (
+                max(abs(value - before) for value, before in zip(command[:6], last_command[:6]))
+                if last_command is not None
+                else 0.0
+            )
             last_command = command
             gripper_moved = False
+            speed = args.speed
             if args.execute:
+                if args.speed_mode == "auto":
+                    speed = adaptive_speed(
+                        step_size,
+                        period,
+                        args.max_joint_spd,
+                        args.speed_gain,
+                        args.speed_min,
+                        args.speed,
+                    )
+                # 速度每拍都可能变，0x151 跟着目标一起发
+                session.arm.ModeCtrl(0x01, 0x01, int(speed), 0x00)
                 send_joints(session.arm, command)
                 target_grip = float(command[GRIPPER_INDEX])
                 if args.no_gripper:
@@ -843,6 +906,7 @@ def run_episode(session: Session, episode: int, base_command: list[float] | None
                 "cmd": [round(float(value), 4) for value in command],
                 "clip": {"limit": limit_hits, "step": step_hits, "streak": streak},
                 "sent": bool(args.execute),
+                "speed": speed if args.execute else None,
                 "gripper_sent": gripper_moved,
             }
             session.jsonl.write(json.dumps(row, ensure_ascii=False) + "\n")
@@ -1070,6 +1134,11 @@ def run(args) -> int:
         "chunk_size": int(policy.config.chunk_size),
         "n_action_steps": int(policy.config.n_action_steps),
         "action_stream": "command" if args.execute else args.action_stream,
+        "speed_mode": args.speed_mode,
+        "speed_cap": args.speed,
+        "speed_min": args.speed_min,
+        "speed_gain": args.speed_gain,
+        "max_joint_spd": args.max_joint_spd,
         "dataset_action_band": band,
         "limits": [
             {"name": name, "low": low, "high": high}

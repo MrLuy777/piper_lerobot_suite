@@ -61,7 +61,11 @@ scripts/run/infer.sh --checkpoint "$CK" --execute --episodes 5 --label success
 | `--can <名称>` | CAN 接口，默认 `PIPER_CAN` |
 | `--run-dir <目录>` | 指定运行目录；默认 `captures/<时间戳>_infer_<模式>_<步数>` |
 | `--captures-dir <目录>` | 运行目录的父目录，默认 `PIPER_CAPTURES_DIR` |
-| `--speed <百分比>` | 固件速度，默认 50 |
+| `--speed-mode auto\|fixed` | 默认 auto：每拍按本拍位移算速度，让固件用满一个控制周期；fixed：固定 `--speed` |
+| `--speed <百分比>` | fixed 模式的目标速度；auto 模式下作为上限，默认 50 |
+| `--speed-min <百分比>` | auto 模式的速度下限，默认 3 |
+| `--speed-gain <系数>` | auto 模式的速度余量，跟不住时调大，默认 1.0 |
+| `--max-joint-spd <rad/s>` | 固件 100% 速度对应的关节上限，默认 3.0（换算见 [run-pose](run-pose.md)） |
 | `--state-timeout <秒>` | state 超时停发，默认 0.1 |
 | `--wait-fresh <秒>` | 开跑前等 state 既新鲜、帧率又稳（≥100 Hz）的时限，默认 2 |
 | `--camera-timeout <秒>` | 相机帧超时停发，默认 0.2 |
@@ -163,6 +167,9 @@ scripts/run/infer.sh --checkpoint "$CK" --execute --record
 - 动作几乎不动、贴着当前位姿 → 观测对接错了，回
   [02_单从臂接入](../03_模型推理/02_单从臂接入.md) 第 5 节；
 - 动作慢一倍、抓取时机整体后移 → 控制频率低于数据集 fps，改回 `--fps 30`；
+- `机械臂抽动 / 一顿一顿` → 先看 summary 的 `speed_mode`：`fixed` 且速度远大于本拍位移所需时
+  必然“冲一下就停”（与 GOTO 的顿挫同源）；`auto` 下跟不住就把 `--speed-gain` 调大一点。
+  `infer.jsonl` 每帧记了实际下发的 `speed`；
 - 使能瞬间跳 → 没有先发当前位姿；脚本已内置该顺序，出现就要查是不是又被手动 `--hold` 打断。
 
 ## 所属步骤
