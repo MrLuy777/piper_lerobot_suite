@@ -21,6 +21,8 @@ Piper 主从机械臂 × [LeRobot](https://github.com/huggingface/lerobot) 的�
 | 数据集完整性校验 | ✅ 可用 | [`scripts/check/dataset.sh`](scripts/check/dataset.sh) |
 | 多数据集合并（重建 `piper_*` 注解） | ✅ 可用 | [`scripts/run/merge.sh`](scripts/run/merge.sh) |
 | 无硬件环境自检 / CI | ✅ 可用 | [`scripts/check/env.sh`](scripts/check/env.sh) |
+| 单从臂接入自检（帧率 / 时间戳 / 夹爪模式 / 限位） | ✅ 可用 | [`scripts/check/state.sh`](scripts/check/state.sh) |
+| 姿态复位（查看 / 低速步进 / 失能保持） | ✅ 可用 | [`scripts/run/pose.sh`](scripts/run/pose.sh) |
 | 训练链路验证（ACT smoke） | 🧪 冒烟 | [`scripts/run/train_smoke.sh`](scripts/run/train_smoke.sh) |
 | 实机推理 / 回放（边测） | ⏳ 规划中 | 见 [03_模型推理](docs/03_模型推理/README.md) |
 | 双 CAN 上的 LeRobot 原生 `teleoperate`/`record` | ⏳ 待硬件验证 | 需要第二块 CAN 适配器 |
@@ -51,7 +53,7 @@ Piper 主从机械臂 × [LeRobot](https://github.com/huggingface/lerobot) 的�
 | 采一批数据并验收 | [docs/01_数据采集](docs/01_数据采集/README.md) |
 | 数据集规范、字段语义、命名 | [采集规范](docs/01_数据采集/采集规范.md) |
 | 训练烟测与训练规划 | [docs/02_模型训练](docs/02_模型训练/README.md) |
-| 回放/推理/评测（规划中） | [docs/03_模型推理](docs/03_模型推理/README.md) |
+| 单从臂接入、回放/推理/评测（后三者规划中） | [docs/03_模型推理](docs/03_模型推理/README.md) |
 | 想扩展本仓 | [路线图与扩展点](docs/路线图与扩展点.md) |
 
 最短路径见 [docs/README.md](docs/README.md)：四个阶段，每个阶段有唯一的出口判据。
