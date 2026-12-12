@@ -6,8 +6,11 @@ docs: docs/命令参考/run-eval-offline.md
     eval_offline.py --config <eval.yaml> [--run <训练产物目录>] [--allow-train]
                     [--device cpu|cuda] [--batch-size N] [--plan]
 
-loss 的定义：`z=0`、eval 模式下的 chunk L1，归一化空间，按 `action_is_pad` 掩码。
-`train.log` 里的 loss 是训练目标，口径不同，不能混比。
+loss 的定义：`z=0`、eval 模式下的 chunk L1，归一化空间，按 `action_is_pad` 掩码，
+对所有有效元素取平均（含 action 各维度）。与 `train.log` 的 loss 同为逐元素口径。
+
+schema 4 起修正：schema 3 及更早的分母漏了 action 维度，loss 被放大 action_dim 倍，
+不能与 4 混比。
 
 退出码：0 成功；1 运行期失败；2 用法错误；3 配置或校验不合法。
 """
@@ -264,8 +267,14 @@ def _make_output_dir(parent: Path, task: str) -> Path:
     return out
 
 
+def masked_chunk_l1(pred, target, mask) -> tuple[float, float]:
+    """返回 (L1 总和, 有效元素数)。分母含 action 维度；漏掉它 loss 会放大 action_dim 倍。"""
+    diff = (pred - target).abs()
+    return float((diff * mask).sum()), float(mask.sum() * diff.shape[-1])
+
+
 def _group_stats(policy, pre, post, cfg, root, episodes, batch_size, check_roundtrip):
-    """每个 episode 一个 loss，返回 mean/max/min。"""
+    """每个 episode 一个 loss（逐元素平均），返回 mean/max/min。"""
     import torch
     from lerobot.datasets.factory import resolve_delta_timestamps
     from lerobot.datasets.lerobot_dataset import LeRobotDataset, LeRobotDatasetMetadata
@@ -308,8 +317,9 @@ def _group_stats(policy, pre, post, cfg, root, episodes, batch_size, check_round
                         )
                 pred = policy.predict_action_chunk(processed)
                 mask = (~processed["action_is_pad"]).unsqueeze(-1).float()
-                total += float(((pred - processed[ACTION]).abs() * mask).sum())
-                count += float(mask.sum())
+                batch_total, batch_count = masked_chunk_l1(pred, processed[ACTION], mask)
+                total += batch_total
+                count += batch_count
         if count == 0:
             raise RuntimeError(f"episode {episode} 没有有效样本")
         losses.append(total / count)
@@ -381,7 +391,7 @@ def evaluate(config: dict, checkpoints: list[dict], args) -> dict:
         results.append(row)
 
     return {
-        "schema_version": 3,
+        "schema_version": 4,
         "kind": "offline",
         "created_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         "model": model_info,

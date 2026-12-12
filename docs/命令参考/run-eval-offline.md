@@ -4,8 +4,8 @@
 
 ## 用途
 
-在留出集上算推理 loss：`z=0` 的 chunk L1，归一化空间，按 `action_is_pad` 掩码。
-评估在训练之外跑，换 checkpoint、换 episode 都不用改代码。
+在留出集上算推理 loss：`z=0` 的 chunk L1，归一化空间，按 `action_is_pad` 掩码，
+对有效元素取平均（分母含 action 维度）。评估在训练之外跑，换 checkpoint、换 episode 都不用改代码。
 
 ## 用法
 
@@ -49,16 +49,19 @@ scripts/run/eval_offline.sh --config configs/eval/act.local.yaml
 ```json
 {
   "model": {"params_m": 51.57, "chunk_size": 50, "n_action_steps": 5, "latent_dim": 32},
-  "dataset": {"root": "...", "episodes": [15]},
+  "dataset": {"root": "...", "episodes": [15], "train_episodes": [0, 1, 2]},
   "results": [{
     "checkpoint": {"label": "036000", "step": 36000, "path": "..."},
-    "loss": {"mean": 3.0519, "max": 3.0519, "min": 3.0519},
-    "loss_train": {"mean": 0.4813, "max": 1.421, "min": 0.1102}
+    "loss": {"mean": 0.4360, "max": 0.4360, "min": 0.4360},
+    "loss_train": {"mean": 0.0688, "max": 0.2030, "min": 0.0157}
   }]
 }
 ```
 
 `loss` 是每个 episode 一个 loss 的 mean/max/min；`train_episodes` 为空时没有 `loss_train` 键。
+
+产物里 `schema_version` 当前为 4；schema 3 及更早的 loss 分母漏了 action 维度（放大
+`action_dim` 倍），不要与新产物混比。
 
 ## 退出码
 
@@ -74,7 +77,9 @@ scripts/run/eval_offline.sh --config configs/eval/act.local.yaml
 - `mode 必须是 eval` → 传成了训练配置；
 - `评估集与训练集重叠` → 这些集训练时见过，确认要评请加 `--allow-train`；
 - `归一化往返误差` → processor 不是从 checkpoint 加载的；
-- 找不到 `train_manifest.json` → 只警告，冲突校验记 `checked: false`。
+- 找不到 `train_manifest.json` → 只警告，冲突校验记 `checked: false`；
+- `manifest 里没有 train_episodes 列表` → 旧格式 manifest（`train_episodes` 是计数不是列表），
+  冲突校验跳过；用新训练产出的 run 才会真正校验。
 
 ## 所属步骤
 
