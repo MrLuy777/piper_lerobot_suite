@@ -56,10 +56,12 @@ def read_pose(arm):
     return degrees, float(gripper.gripper_state.grippers_val) / 1000.0
 
 
-def send_pose(arm, degrees, gripper_mm, speed: int) -> None:
+def send_pose(arm, degrees, gripper_mm=None, speed: int = 10) -> None:
+    """发一帧目标。gripper_mm 为 None 时不碰夹爪（0x159 一帧都不发）。"""
     arm.ModeCtrl(0x01, 0x01, int(speed), 0x00)
     arm.JointCtrl(*(round(value * 1000.0) for value in degrees))
-    arm.GripperCtrl(round(gripper_mm * 1000.0), 1000, 0x03, 0)
+    if gripper_mm is not None:
+        arm.GripperCtrl(round(gripper_mm * 1000.0), 1000, 0x03, 0)
 
 
 def wait_fresh(arm, timeout: float = 2.0) -> None:
@@ -210,14 +212,18 @@ def goto(arm, args) -> int:
     timeout = time.monotonic() + seconds * 3 + 10.0
     last = start_deg
     last_move_t = time.monotonic()
+    # 夹爪只在动之前设一次：0x159 每帧都带 enable+clear_err，跟着步进重复发会持续抽动
+    if abs(target_grip - start_grip) > 0.5:
+        send_pose(arm, start_deg, target_grip, min(args.speed, 10))
+        time.sleep(0.5)
     try:
         for index in range(1, steps + 1):
             ratio = index / steps
             command = [
                 value + delta * ratio for value, delta in zip(start_deg, deltas, strict=True)
             ]
-            command_grip = start_grip + (target_grip - start_grip) * ratio
-            send_pose(arm, command, command_grip, args.speed)
+            # 步进期间不碰夹爪：0x159 每帧都带 enable+clear_err，10 Hz 重复下发会让夹爪抽动
+            send_pose(arm, command, None, args.speed)
             time.sleep(args.period_ms / 1000.0)
 
             actual_deg, _ = read_pose(arm)
@@ -225,19 +231,19 @@ def goto(arm, args) -> int:
                 last, last_move_t = actual_deg, time.monotonic()
             elif time.monotonic() - last_move_t > 1.5:
                 print("[错误] 关节 1.5 s 没有位移，可能卡住或目标不可达，已停发", file=sys.stderr)
-                send_pose(arm, actual_deg, start_grip, args.speed)
+                send_pose(arm, actual_deg, None, args.speed)
                 return 1
             if time.monotonic() > timeout:
                 print("[错误] 超过预计时长 3 倍仍未到位，已停发", file=sys.stderr)
-                send_pose(arm, actual_deg, start_grip, args.speed)
+                send_pose(arm, actual_deg, None, args.speed)
                 return 1
     except KeyboardInterrupt:
         actual_deg, _ = read_pose(arm)
-        send_pose(arm, actual_deg, start_grip, args.speed)
+        send_pose(arm, actual_deg, None, args.speed)
         print("\n[中断] 停在当前位姿", file=sys.stderr)
         return 130
 
-    send_pose(arm, target_deg, target_grip, args.speed)
+    send_pose(arm, target_deg, None, args.speed)
     time.sleep(0.3)
     actual_deg, actual_grip = read_pose(arm)
     print(f"[到达] {format_pose(actual_deg, actual_grip)}")
