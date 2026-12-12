@@ -148,7 +148,7 @@ def test_missing_manifest_is_unchecked(tmp_path: Path) -> None:
     assert result["leakage"] is False
 
 
-def test_root_mismatch_is_recorded_not_blocked(tmp_path: Path) -> None:
+def test_different_dataset_is_not_blocked(tmp_path: Path) -> None:
     """跨布局评测只记录、不拦；失败=泛化评测被误杀"""
     root = make_dataset(tmp_path)
     run = make_run(tmp_path, root)
@@ -158,5 +158,4 @@ def test_root_mismatch_is_recorded_not_blocked(tmp_path: Path) -> None:
     )
     result = check_against_manifest(resolve_run(config, None), config, allow_train=False)
     assert result["checked"] is True
-    assert result["root_matches"] is False
     assert result["leakage"] is False

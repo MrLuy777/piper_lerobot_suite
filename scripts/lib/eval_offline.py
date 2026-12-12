@@ -1,16 +1,13 @@
-"""离线评估：在留出集上评估一个或多个 checkpoint。
+"""离线评估：在留出集上算推理 loss。
 
 docs: docs/命令参考/run-eval-offline.md
 
 用法：
     eval_offline.py --config <eval.yaml> [--run <训练产物目录>] [--allow-train]
-                    [--device cpu|cuda] [--batch-size N] [--passes N] [--plan]
+                    [--device cpu|cuda] [--batch-size N] [--plan]
 
-设计约束（与 docs/02_模型训练/03_离线评估.md 对齐）：
-  1. 评估在训练之外跑，不改训练循环；
-  2. 归一化统计量取自 checkpoint 自带的 processor，不从评估集重算；
-  3. 按执行窗口评估——实机真实执行的是 n_action_steps 步，chunk 其余只作诊断；
-  4. 评估集与 manifest 的 train_episodes 有交集时报错，除非显式 --allow-train。
+loss 的定义：`z=0`、eval 模式下的 chunk L1，归一化空间，按 `action_is_pad` 掩码。
+它是部署时真实发生的预测误差，不是训练目标（训练目标里 VAE 的 z 取自后验，用了真值）。
 
 退出码：0 成功；1 运行期失败；2 用法错误；3 配置或校验不合法。
 """
@@ -18,7 +15,6 @@ docs: docs/命令参考/run-eval-offline.md
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import re
 import sys
@@ -46,10 +42,6 @@ class ConfigError(ValueError):
 def _fail(message: str, code: int = 3) -> int:
     print(message, file=sys.stderr)
     return code
-
-
-def _sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def _absolute(value: object, label: str) -> Path:
@@ -130,8 +122,7 @@ def resolve_run(config: dict, override: str | None) -> Path:
     run = Path(str(raw)).expanduser()
     if not run.is_absolute():
         raise ConfigError(f"run 必须是绝对路径：{run}")
-    ckpt_root = run / "train_out" / "checkpoints"
-    if not ckpt_root.is_dir():
+    if not (run / "train_out" / "checkpoints").is_dir():
         raise ConfigError(f"run 下没有 train_out/checkpoints：{run}")
     return run
 
@@ -183,14 +174,7 @@ def resolve_checkpoints(run: Path, spec: str) -> list[dict]:
 def check_against_manifest(run: Path, config: dict, allow_train: bool) -> dict:
     """评估集与训练集冲突时报错；数据集不同只记录，不拦。"""
     manifest_path = run / "train_manifest.json"
-    result = {
-        "path": str(manifest_path),
-        "checked": False,
-        "root_matches": None,
-        "train_episodes": None,
-        "overlap": [],
-        "leakage": False,
-    }
+    result = {"checked": False, "overlap": [], "leakage": False}
     if not manifest_path.is_file():
         print(f"[警告] 找不到 {manifest_path}，跳过冲突校验", file=sys.stderr)
         return result
@@ -201,20 +185,17 @@ def check_against_manifest(run: Path, config: dict, allow_train: bool) -> dict:
         print(f"[警告] manifest 读不动（{exc}），跳过冲突校验", file=sys.stderr)
         return result
 
-    dataset = manifest.get("dataset") or {}
-    train_episodes = dataset.get("train_episodes")
+    train_episodes = (manifest.get("dataset") or {}).get("train_episodes")
     if not isinstance(train_episodes, list):
         print("[警告] manifest 里没有 train_episodes 列表，跳过冲突校验", file=sys.stderr)
         return result
 
     result["checked"] = True
-    result["train_episodes"] = train_episodes
-    result["root_matches"] = str(manifest.get("dataset_root") or "") == str(config["dataset_root"])
     overlap = sorted(set(config["episodes"]) & set(train_episodes))
     result["overlap"] = overlap
     if overlap and not allow_train:
         raise ConfigError(
-            f"评估集与训练集重叠 {overlap}：这些集模型训练时见过，成功率/误差不能当泛化结果。"
+            f"评估集与训练集重叠 {overlap}：这些集模型训练时见过，不能当泛化结果。"
             "确认要评训练集请加 --allow-train。"
         )
     result["leakage"] = bool(overlap)
@@ -232,7 +213,7 @@ def _make_output_dir(parent: Path, task: str) -> Path:
     return out
 
 
-def evaluate(config: dict, meta: dict, run: Path, checkpoints: list[dict], args) -> dict:
+def evaluate(config: dict, checkpoints: list[dict], args) -> dict:
     """跑评估。torch / lerobot 只在这里导入，--plan 不需要它们。"""
     import torch
     from lerobot.datasets.factory import resolve_delta_timestamps
@@ -243,16 +224,17 @@ def evaluate(config: dict, meta: dict, run: Path, checkpoints: list[dict], args)
 
     root = config["dataset_root"]
     episodes = config["episodes"]
-    results = []
 
-    # checkpoint 里存的 device 可能是 cuda；没卡时退回 cpu，否则 processor 连实例化都过不去
+    # checkpoint 里存的 device 可能是 cuda；没卡时退回 cpu
     device = args.device
     if device is None and not torch.cuda.is_available():
         device = "cpu"
         print("[警告] CUDA 不可用，评估改用 cpu")
 
+    results = []
+    model_info = None
     for ckpt in checkpoints:
-        print(f"[评估] {ckpt['label']} → {ckpt['path']}")
+        print(f"[评估] {ckpt['label']} \u2192 {ckpt['path']}")
         policy = ACTPolicy.from_pretrained(ckpt["path"])
         if device:
             policy = policy.to(device)
@@ -264,145 +246,63 @@ def evaluate(config: dict, meta: dict, run: Path, checkpoints: list[dict], args)
             preprocessor_overrides=overrides,
             postprocessor_overrides=overrides,
         )
+        cfg = policy.config
+        if model_info is None:
+            model_info = {
+                "params_m": round(sum(p.numel() for p in policy.parameters()) / 1e6, 2),
+                "chunk_size": cfg.chunk_size,
+                "n_action_steps": cfg.n_action_steps,
+                "dim_model": cfg.dim_model,
+                "latent_dim": cfg.latent_dim,
+                "use_vae": cfg.use_vae,
+                "kl_weight": cfg.kl_weight,
+            }
 
-        ds_meta = LeRobotDatasetMetadata("local/eval", root=str(root))
-        delta = resolve_delta_timestamps(policy.config, ds_meta)
+        meta = LeRobotDatasetMetadata("local/eval", root=str(root))
         dataset = LeRobotDataset(
             "local/eval",
             root=str(root),
             episodes=episodes,
-            delta_timestamps=delta,
+            delta_timestamps=resolve_delta_timestamps(cfg, meta),
         )
-
-        n_steps = int(policy.config.n_action_steps)
-        chunk = int(policy.config.chunk_size)
+        keys = [*cfg.input_features, ACTION, "action_is_pad"]
         frame_index = [int(item) for item in dataset.hf_dataset["frame_index"]]
-        replans = [index for index, frame in enumerate(frame_index) if frame % n_steps == 0]
+        replans = [index for index, frame in enumerate(frame_index) if frame % cfg.n_action_steps == 0]
         if not replans:
-            raise RuntimeError("评估集里没有重规划点（frame_index % n_action_steps 全不为 0）")
+            raise RuntimeError("评估集里没有重规划点")
 
-        keys = [*policy.config.input_features, ACTION, "action_is_pad"]
-        totals = {
-            "l1_train": 0.0,
-            "kl_train": 0.0,
-            "l1_eval_sum": 0.0,
-            "l1_eval_count": 0.0,
-            "mae": torch.zeros(7, dtype=torch.float64),
-            "hold_mae": torch.zeros(7, dtype=torch.float64),
-            "by_horizon": torch.zeros(n_steps, dtype=torch.float64),
-            "by_horizon_count": torch.zeros(n_steps, dtype=torch.float64),
-        }
-        valid_frames = 0
-        roundtrip_max = 0.0
-
-        for start in range(0, len(replans), args.batch_size):
-            batch_indices = replans[start : start + args.batch_size]
-            items = [dataset[index] for index in batch_indices]
-            raw = {key: torch.stack([item[key] for item in items]) for key in keys}
-            processed = pre(raw)
-
-            # 评估模式（z=0、dropout 关）下的确定性重建误差，这是部署时真正发生的事
-            with torch.inference_mode():
-                pred_norm = policy.predict_action_chunk(processed)
-                diff = (pred_norm - processed[ACTION]).abs()
+        total = 0.0
+        count = 0.0
+        with torch.inference_mode():
+            for start in range(0, len(replans), args.batch_size):
+                index = replans[start : start + args.batch_size]
+                items = [dataset[i] for i in index]
+                raw = {key: torch.stack([item[key] for item in items]) for key in keys}
+                processed = pre(raw)
+                if start == 0:
+                    # 自检：真值 normalize→unnormalize 必须还原，否则 processor 不是来自 checkpoint
+                    roundtrip = float((post(processed[ACTION].cpu()) - raw[ACTION]).abs().max())
+                    if roundtrip > 1e-4:
+                        raise RuntimeError(
+                            f"归一化往返误差 {roundtrip:.2e}，processor 可能不是从 checkpoint 加载的"
+                        )
+                pred = policy.predict_action_chunk(processed)
                 mask = (~processed["action_is_pad"]).unsqueeze(-1).float()
-                totals["l1_eval_sum"] += float((diff * mask).sum())
-                totals["l1_eval_count"] += float(mask.sum())
+                total += float(((pred - processed[ACTION]).abs() * mask).sum())
+                count += float(mask.sum())
 
-                # 官方口径的 loss 需要 VAE 分支，而 LeRobot 的 ACT 只在 train() 下才跑它
-                policy.train()
-                try:
-                    for _ in range(args.passes):
-                        _, loss_dict = policy.forward(processed)
-                        totals["l1_train"] += float(loss_dict["l1_loss"])
-                        totals["kl_train"] += float(loss_dict.get("kld_loss") or 0.0)
-                finally:
-                    policy.eval()
-
-            # 反归一化回真实单位，与留出集真值比较
-            pred = post(pred_norm.cpu())
-            gt = raw[ACTION].float()
-            hold = raw["observation.state"].float().unsqueeze(1).expand(-1, chunk, -1)
-
-            # 自检：真值走一遍 normalize → unnormalize 必须还原
-            roundtrip = (post(processed[ACTION].cpu()) - gt).abs().max().item()
-            roundtrip_max = max(roundtrip_max, roundtrip)
-
-            valid = ~raw["action_is_pad"].bool()
-            exec_valid = valid.clone()
-            exec_valid[:, n_steps:] = False
-
-            weight = exec_valid.float().unsqueeze(-1)
-            totals["mae"] += ((pred - gt).abs() * weight).sum(dim=(0, 1)).double()
-            totals["hold_mae"] += ((hold - gt).abs() * weight).sum(dim=(0, 1)).double()
-            valid_frames += int(exec_valid.sum())
-
-            for horizon in range(n_steps):
-                column = valid[:, horizon]
-                if not bool(column.any()):
-                    continue
-                error = (pred[:, horizon, :] - gt[:, horizon, :]).abs()
-                totals["by_horizon"][horizon] += error[column].sum().double()
-                totals["by_horizon_count"][horizon] += column.sum() * error.shape[-1]
-
-        if valid_frames == 0:
-            raise RuntimeError("没有有效的执行窗口样本（全被 action_is_pad 掩掉）")
-
-        mae = (totals["mae"] / valid_frames).tolist()
-        hold_mae = (totals["hold_mae"] / valid_frames).tolist()
-        counts = totals["by_horizon_count"].clamp(min=1.0)
-        by_horizon = (totals["by_horizon"] / counts).tolist()
-
-        # 逐关节算比值再平均：不同关节量纲不同，先各自归一化
-        ratios = [
-            model / freeze
-            for model, freeze in zip(mae, hold_mae, strict=True)
-            if freeze > 1e-9
-        ]
-        passes = args.passes * max(1, (len(replans) + args.batch_size - 1) // args.batch_size)
-        results.append(
-            {
-                "checkpoint": ckpt,
-                "execution": {"chunk_size": chunk, "n_action_steps": n_steps, "replan_points": len(replans)},
-                # 部署时真实发生的预测（z=0、dropout 关、BN 用 running stats）
-                "prediction": {
-                    "l1_eval": totals["l1_eval_sum"] / max(totals["l1_eval_count"], 1.0),
-                    "mae": mae,
-                    "hold_mae": hold_mae,
-                    "hold_ratio": (sum(ratios) / len(ratios)) if ratios else None,
-                    "mae_by_horizon": by_horizon,
-                },
-                # 训练目标本身：VAE 的 z 来自后验（用到真值 action），是自编码误差，
-                # 只能和 train.log 对账，不能当预测能力
-                "vae_recon": {
-                    "l1": totals["l1_train"] / passes,
-                    "kl": totals["kl_train"] / passes,
-                    "total": (totals["l1_train"] + policy.config.kl_weight * totals["kl_train"]) / passes,
-                    "passes": args.passes,
-                },
-                "probes": {"norm_roundtrip_max": roundtrip_max, "valid_windows": valid_frames},
-            }
-        )
-        ratio = results[-1]["prediction"]["hold_ratio"]
-        ratio_text = f"{ratio:.3f}" if ratio is not None else "n/a"
-        print(
-            f"  l1(z=0)={results[-1]['prediction']['l1_eval']:.4f}"
-            f"  hold_ratio={ratio_text}"
-            f"  vae_recon={results[-1]['vae_recon']['l1']:.4f}"
-            f"  roundtrip={roundtrip_max:.2e}"
-        )
+        if count == 0:
+            raise RuntimeError("没有有效样本（全被 action_is_pad 掩掉）")
+        loss = total / count
+        results.append({"checkpoint": ckpt, "loss": round(loss, 6)})
+        print(f"  loss={loss:.4f}  重规划点={len(replans)}")
 
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "kind": "offline",
         "created_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
-        "run": str(run),
-        "dataset": {
-            "root": str(root),
-            "episodes": episodes,
-            "total_episodes": meta["episodes"],
-            "fps": meta["fps"],
-        },
+        "model": model_info,
+        "dataset": {"root": str(root), "episodes": episodes},
         "results": results,
     }
 
@@ -414,11 +314,10 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--allow-train", action="store_true", help="允许评估集与训练集重叠")
     parser.add_argument("--device", default=None, help="覆盖 checkpoint 里的 device（如 cpu）")
     parser.add_argument("--batch-size", type=int, default=16)
-    parser.add_argument("--passes", type=int, default=3, help="loss 前向次数，取均值以削掉 VAE 采样噪声")
     parser.add_argument("--plan", action="store_true", help="只打印解析结果，不加载模型")
     args = parser.parse_args(argv)
-    if args.batch_size <= 0 or args.passes <= 0:
-        return _fail("--batch-size 与 --passes 必须是正整数", 2)
+    if args.batch_size <= 0:
+        return _fail("--batch-size 必须是正整数", 2)
 
     config_path = Path(args.config).expanduser()
     if not config_path.is_absolute():
@@ -431,8 +330,7 @@ def main(argv: list[str]) -> int:
         run = resolve_run(config, args.run)
         checkpoints = resolve_checkpoints(run, config["checkpoint"])
         manifest = check_against_manifest(run, config, args.allow_train)
-        task = run.name
-        out_dir = _make_output_dir(config["output_parent"], task)
+        out_dir = _make_output_dir(config["output_parent"], run.name)
     except ConfigError as exc:
         return _fail(f"[错误] {exc}", 3)
 
@@ -440,10 +338,8 @@ def main(argv: list[str]) -> int:
     print(f"[piper] run：{run}")
     print(f"[piper] 数据集：{config['dataset_root']}（{meta['episodes']} 集 / {meta['fps']:g} fps）")
     print(f"[piper] 评估集：{config['episodes']}")
-    print(f"[piper] checkpoint：{config['checkpoint']} → {[c['path'] for c in checkpoints]}")
+    print(f"[piper] checkpoint：{config['checkpoint']}（{len(checkpoints)} 个）")
     print(f"[piper] manifest 校验：checked={manifest['checked']} 重叠={manifest['overlap']}")
-    if not manifest["root_matches"] and manifest["checked"]:
-        print("[警告] 评估数据集与训练数据集不同（跨布局评测？），结果按这个口径记录", file=sys.stderr)
     print(f"[piper] 输出目录：{out_dir}")
 
     if args.plan:
@@ -451,15 +347,15 @@ def main(argv: list[str]) -> int:
         return 0
 
     try:
-        payload = evaluate(config, meta, run, checkpoints, args)
+        payload = evaluate(config, checkpoints, args)
     except Exception as exc:  # noqa: BLE001 - 评估失败统一报一条，保留栈给调试
         import traceback
 
         traceback.print_exc()
         return _fail(f"[错误] 评估失败：{exc}", 1)
 
-    payload["config"] = {"path": str(config_path), "sha256": _sha256(config_path)}
-    payload["manifest"] = {**manifest, "path": str(manifest["path"])}
+    payload["run"] = str(run)
+    payload["manifest"] = manifest
     out_dir.mkdir(parents=True, exist_ok=True)
     out_path = out_dir / "offline_metrics.json"
     out_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2, default=str) + "\n", encoding="utf-8")

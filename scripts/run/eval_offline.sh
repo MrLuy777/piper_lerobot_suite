@@ -18,7 +18,6 @@ usage() {
   --allow-train     允许评估集与训练集重叠（评训练集做拟合上限时用）
   --device <设备>    cpu|cuda，默认按 checkpoint 里的 device
   --batch-size <N>   一个前向的样本数，默认 16
-  --passes <N>       loss 前向次数取均值，默认 3（VAE 采样有噪声）
   --plan             只打印解析结果，不加载模型
   -h, --help         显示本帮助并退出
 
@@ -48,12 +47,12 @@ while (($# > 0)); do
             CONFIG="${1#*=}"
             shift
             ;;
-        --run | --device | --batch-size | --passes)
+        --run | --device | --batch-size)
             [[ $# -ge 2 ]] || die "$1 需要一个值"
             ARGS+=("$1" "$2")
             shift 2
             ;;
-        --run=* | --device=* | --batch-size=* | --passes=*)
+        --run=* | --device=* | --batch-size=*)
             ARGS+=("$1")
             shift
             ;;
