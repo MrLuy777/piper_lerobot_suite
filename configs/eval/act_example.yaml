@@ -19,6 +19,12 @@ checkpoint: latest
 dataset_root: /path/to/piper_act_datasets/<task>/<batch>
 episodes: [15]
 
+# 可选附加组：除了 episodes 再评一组训练集，输出里多一个 loss_train。
+#   []     关闭（省略等同上）
+#   rest   全集 − episodes，即训练集
+#   [0, 1] 指定集
+train_episodes: []
+
 # 评估集与 manifest 的 train_episodes 有交集时默认报错；确认要评训练集（拟合上限）才置 true
 allow_train_episodes: false
 

@@ -29,6 +29,7 @@ CONFIG_KEYS = {
     "checkpoint",
     "dataset_root",
     "episodes",
+    "train_episodes",
     "allow_train_episodes",
     "output_parent",
 }
@@ -101,6 +102,29 @@ def load_config(path: Path) -> tuple[dict, dict]:
     if not checkpoint:
         raise ConfigError("checkpoint 不能为空（latest | all | 步数 | 绝对路径）")
 
+    # 可选附加组：除了 episodes 再评一组训练集，各自出一个 loss。
+    # [] / 省略 = 关闭；rest = 全集 − episodes；列表 = 指定集。
+    raw_train = data.get("train_episodes")
+    train_episodes = None
+    if raw_train == "rest":
+        train_episodes = [i for i in range(meta["episodes"]) if i not in set(episodes)]
+        if not train_episodes:
+            raise ConfigError("train_episodes: rest 为空（episodes 已占满全部集）")
+    elif raw_train is None or raw_train == []:
+        train_episodes = None
+    elif isinstance(raw_train, list):
+        if any(not isinstance(item, int) or isinstance(item, bool) for item in raw_train):
+            raise ConfigError(f"train_episodes 必须是整数列表，当前为 {raw_train!r}")
+        train_episodes = sorted(set(raw_train))
+        bad = [item for item in train_episodes if item < 0 or item >= meta["episodes"]]
+        if bad:
+            raise ConfigError(f"train_episodes 越界 {bad}，有效范围 0..{meta['episodes'] - 1}")
+        clash = sorted(set(train_episodes) & set(episodes))
+        if clash:
+            raise ConfigError(f"train_episodes 与 episodes 重复 {clash}")
+    else:
+        raise ConfigError('train_episodes 只能是 []、"rest" 或整数列表')
+
     return (
         {
             "mode": "eval",
@@ -108,6 +132,7 @@ def load_config(path: Path) -> tuple[dict, dict]:
             "checkpoint": checkpoint,
             "dataset_root": root,
             "episodes": episodes,
+            "train_episodes": train_episodes,
             "allow_train_episodes": bool(data.get("allow_train_episodes") or False),
             "output_parent": _absolute(data.get("output_parent"), "output_parent"),
         },
@@ -213,17 +238,72 @@ def _make_output_dir(parent: Path, task: str) -> Path:
     return out
 
 
-def evaluate(config: dict, checkpoints: list[dict], args) -> dict:
-    """跑评估。torch / lerobot 只在这里导入，--plan 不需要它们。"""
+def _group_stats(policy, pre, post, cfg, root, episodes, batch_size, check_roundtrip):
+    """每个 episode 一个 loss，返回 mean/max/min。"""
     import torch
     from lerobot.datasets.factory import resolve_delta_timestamps
     from lerobot.datasets.lerobot_dataset import LeRobotDataset, LeRobotDatasetMetadata
+    from lerobot.utils.constants import ACTION
+
+    meta = LeRobotDatasetMetadata("local/eval", root=str(root))
+    dataset = LeRobotDataset(
+        "local/eval",
+        root=str(root),
+        episodes=list(episodes),
+        delta_timestamps=resolve_delta_timestamps(cfg, meta),
+    )
+    keys = [*cfg.input_features, ACTION, "action_is_pad"]
+    episode_index = [int(item) for item in dataset.hf_dataset["episode_index"]]
+    frame_index = [int(item) for item in dataset.hf_dataset["frame_index"]]
+
+    by_episode: dict[int, list[int]] = {}
+    for index, frame in enumerate(frame_index):
+        if frame % cfg.n_action_steps == 0:
+            by_episode.setdefault(episode_index[index], []).append(index)
+    if not by_episode:
+        raise RuntimeError("评估集里没有重规划点")
+
+    losses = []
+    for position, episode in enumerate(sorted(by_episode)):
+        indices = by_episode[episode]
+        total = 0.0
+        count = 0.0
+        with torch.inference_mode():
+            for start in range(0, len(indices), batch_size):
+                items = [dataset[i] for i in indices[start : start + batch_size]]
+                raw = {key: torch.stack([item[key] for item in items]) for key in keys}
+                processed = pre(raw)
+                if check_roundtrip and position == 0 and start == 0:
+                    # 自检：真值 normalize→unnormalize 必须还原
+                    roundtrip = float((post(processed[ACTION].cpu()) - raw[ACTION]).abs().max())
+                    if roundtrip > 1e-4:
+                        raise RuntimeError(
+                            f"归一化往返误差 {roundtrip:.2e}，processor 可能不是从 checkpoint 加载的"
+                        )
+                pred = policy.predict_action_chunk(processed)
+                mask = (~processed["action_is_pad"]).unsqueeze(-1).float()
+                total += float(((pred - processed[ACTION]).abs() * mask).sum())
+                count += float(mask.sum())
+        if count == 0:
+            raise RuntimeError(f"episode {episode} 没有有效样本")
+        losses.append(total / count)
+
+    return {
+        "mean": round(sum(losses) / len(losses), 6),
+        "max": round(max(losses), 6),
+        "min": round(min(losses), 6),
+    }
+
+
+def evaluate(config: dict, checkpoints: list[dict], args) -> dict:
+    """跑评估。torch / lerobot 只在这里导入，--plan 不需要它们。"""
+    import torch
     from lerobot.policies.act.modeling_act import ACTPolicy
     from lerobot.policies.factory import make_pre_post_processors
-    from lerobot.utils.constants import ACTION
 
     root = config["dataset_root"]
     episodes = config["episodes"]
+    train_episodes = config["train_episodes"]
 
     # checkpoint 里存的 device 可能是 cuda；没卡时退回 cpu
     device = args.device
@@ -234,7 +314,7 @@ def evaluate(config: dict, checkpoints: list[dict], args) -> dict:
     results = []
     model_info = None
     for ckpt in checkpoints:
-        print(f"[评估] {ckpt['label']} \u2192 {ckpt['path']}")
+        print(f"[评估] {ckpt['label']} → {ckpt['path']}")
         policy = ACTPolicy.from_pretrained(ckpt["path"])
         if device:
             policy = policy.to(device)
@@ -258,51 +338,28 @@ def evaluate(config: dict, checkpoints: list[dict], args) -> dict:
                 "kl_weight": cfg.kl_weight,
             }
 
-        meta = LeRobotDatasetMetadata("local/eval", root=str(root))
-        dataset = LeRobotDataset(
-            "local/eval",
-            root=str(root),
-            episodes=episodes,
-            delta_timestamps=resolve_delta_timestamps(cfg, meta),
+        row = {"checkpoint": ckpt}
+        row["loss"] = _group_stats(policy, pre, post, cfg, root, episodes, args.batch_size, True)
+        print(
+            f"  loss={row['loss']['mean']:.4f}"
+            f"  [min {row['loss']['min']:.4f} / max {row['loss']['max']:.4f}]"
         )
-        keys = [*cfg.input_features, ACTION, "action_is_pad"]
-        frame_index = [int(item) for item in dataset.hf_dataset["frame_index"]]
-        replans = [index for index, frame in enumerate(frame_index) if frame % cfg.n_action_steps == 0]
-        if not replans:
-            raise RuntimeError("评估集里没有重规划点")
-
-        total = 0.0
-        count = 0.0
-        with torch.inference_mode():
-            for start in range(0, len(replans), args.batch_size):
-                index = replans[start : start + args.batch_size]
-                items = [dataset[i] for i in index]
-                raw = {key: torch.stack([item[key] for item in items]) for key in keys}
-                processed = pre(raw)
-                if start == 0:
-                    # 自检：真值 normalize→unnormalize 必须还原，否则 processor 不是来自 checkpoint
-                    roundtrip = float((post(processed[ACTION].cpu()) - raw[ACTION]).abs().max())
-                    if roundtrip > 1e-4:
-                        raise RuntimeError(
-                            f"归一化往返误差 {roundtrip:.2e}，processor 可能不是从 checkpoint 加载的"
-                        )
-                pred = policy.predict_action_chunk(processed)
-                mask = (~processed["action_is_pad"]).unsqueeze(-1).float()
-                total += float(((pred - processed[ACTION]).abs() * mask).sum())
-                count += float(mask.sum())
-
-        if count == 0:
-            raise RuntimeError("没有有效样本（全被 action_is_pad 掩掉）")
-        loss = total / count
-        results.append({"checkpoint": ckpt, "loss": round(loss, 6)})
-        print(f"  loss={loss:.4f}  重规划点={len(replans)}")
+        if train_episodes:
+            row["loss_train"] = _group_stats(
+                policy, pre, post, cfg, root, train_episodes, args.batch_size, False
+            )
+            print(
+                f"  loss_train={row['loss_train']['mean']:.4f}"
+                f"  [min {row['loss_train']['min']:.4f} / max {row['loss_train']['max']:.4f}]"
+            )
+        results.append(row)
 
     return {
-        "schema_version": 2,
+        "schema_version": 3,
         "kind": "offline",
         "created_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         "model": model_info,
-        "dataset": {"root": str(root), "episodes": episodes},
+        "dataset": {"root": str(root), "episodes": episodes, "train_episodes": train_episodes},
         "results": results,
     }
 
@@ -329,7 +386,7 @@ def main(argv: list[str]) -> int:
         config, meta = load_config(config_path)
         run = resolve_run(config, args.run)
         checkpoints = resolve_checkpoints(run, config["checkpoint"])
-        manifest = check_against_manifest(run, config, args.allow_train)
+        manifest = check_against_manifest(run, config, args.allow_train or config["allow_train_episodes"])
         out_dir = _make_output_dir(config["output_parent"], run.name)
     except ConfigError as exc:
         return _fail(f"[错误] {exc}", 3)
@@ -338,6 +395,8 @@ def main(argv: list[str]) -> int:
     print(f"[piper] run：{run}")
     print(f"[piper] 数据集：{config['dataset_root']}（{meta['episodes']} 集 / {meta['fps']:g} fps）")
     print(f"[piper] 评估集：{config['episodes']}")
+    if config["train_episodes"]:
+        print(f"[piper] 附加训练组：{len(config['train_episodes'])} 集")
     print(f"[piper] checkpoint：{config['checkpoint']}（{len(checkpoints)} 个）")
     print(f"[piper] manifest 校验：checked={manifest['checked']} 重叠={manifest['overlap']}")
     print(f"[piper] 输出目录：{out_dir}")

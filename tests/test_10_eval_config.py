@@ -50,6 +50,7 @@ def write_config(tmp_path: Path, root: Path, run: Path | None = None, **override
         "checkpoint": "latest",
         "dataset_root": str(root),
         "episodes": [3],
+        "train_episodes": [],
         "allow_train_episodes": False,
         "output_parent": str(tmp_path / "captures"),
     }
@@ -159,3 +160,24 @@ def test_different_dataset_is_not_blocked(tmp_path: Path) -> None:
     result = check_against_manifest(resolve_run(config, None), config, allow_train=False)
     assert result["checked"] is True
     assert result["leakage"] is False
+
+
+def test_train_episodes_rest_is_complement(tmp_path: Path) -> None:
+    """rest 必须是全集减去 episodes；失败=训练组算错"""
+    root = make_dataset(tmp_path, episodes=4)
+    config, _ = load_config(write_config(tmp_path, root, episodes=[3], train_episodes="rest"))
+    assert config["train_episodes"] == [0, 1, 2]
+
+
+def test_empty_train_episodes_is_off(tmp_path: Path) -> None:
+    """[] 表示关闭附加组；失败=空列表被当成配置错误"""
+    root = make_dataset(tmp_path)
+    config, _ = load_config(write_config(tmp_path, root, episodes=[3], train_episodes=[]))
+    assert config["train_episodes"] is None
+
+
+def test_train_episodes_overlapping_main_group_is_rejected(tmp_path: Path) -> None:
+    """附加组与主组重叠必须报错；失败=同一集被算两遍"""
+    root = make_dataset(tmp_path, episodes=4)
+    with pytest.raises(ConfigError, match="重复"):
+        load_config(write_config(tmp_path, root, episodes=[3], train_episodes=[3, 0]))

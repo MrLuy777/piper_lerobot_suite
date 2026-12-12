@@ -36,6 +36,7 @@ scripts/run/eval_offline.sh --config configs/eval/act.local.yaml
 | `checkpoint` | 是 | `latest` / `all` / 步数 / 绝对路径 |
 | `dataset_root` | 是 | 评估数据集根 |
 | `episodes` | 是 | 非空整数列表，0-based |
+| `train_episodes` | 否 | 附加组：`[]` 关闭 / `rest` 全集−episodes / 整数列表 |
 | `allow_train_episodes` | 否 | 同 `--allow-train` |
 | `output_parent` | 是 | 产物父目录 |
 
@@ -49,9 +50,15 @@ scripts/run/eval_offline.sh --config configs/eval/act.local.yaml
 {
   "model": {"params_m": 51.57, "chunk_size": 50, "n_action_steps": 5, "latent_dim": 32},
   "dataset": {"root": "...", "episodes": [15]},
-  "results": [{"checkpoint": {"label": "036000", "step": 36000, "path": "..."}, "loss": 3.0519}]
+  "results": [{
+    "checkpoint": {"label": "036000", "step": 36000, "path": "..."},
+    "loss": {"mean": 3.0519, "max": 3.0519, "min": 3.0519},
+    "loss_train": {"mean": 0.4813, "max": 1.421, "min": 0.1102}
+  }]
 }
 ```
+
+`loss` 是每个 episode 一个 loss 的 mean/max/min；`train_episodes` 为空时没有 `loss_train` 键。
 
 ## 退出码
 

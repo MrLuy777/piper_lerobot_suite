@@ -5,10 +5,11 @@ mode: eval
 
 run: /data/aaa_yz261209_tmp/runs/20261211_2008_PickCubeFromCenter_Yellow
 
-checkpoint: latest
+checkpoint: all
 
 dataset_root: /data/aaa_yz261209_tmp/piper_act_datasets/PickCubeFromCenter/20261211_1949_PickCubeFromCenter_Yellow
 episodes: [15]
+train_episodes: []
 
 allow_train_episodes: false
 
