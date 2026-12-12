@@ -7,7 +7,7 @@
 #   2. 其余：lerobot 的 TrainPipelineConfig，字段名与上游一一对应
 #
 # 一次训练只认 --config 指定的那一份；换数据集 = 改 dataset_root，换任务名 = 改 task_name。
-# 本文件是模板，train_act.sh 会拒绝直接拿它训练；具体配置放在 configs/train/*.yaml（不入库）。
+# 本文件是模板，train_act.sh 会拒绝直接拿它训练；具体配置放在 configs/train/*.yaml（入库，便于追溯）。
 
 _run:
   # 训练数据集的归档根（run/promote.sh 的输出，必须绝对路径）

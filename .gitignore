@@ -23,7 +23,3 @@ ext/*
 # 本机硬件配置：示例入库，真实配置不入库
 configs/local.env
 configs/cameras.toml
-
-# 训练配置：模板入库，真实配置按机器/批次本地保存
-configs/train/*.yaml
-!configs/train/act_example.yaml

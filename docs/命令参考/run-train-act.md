@@ -19,7 +19,7 @@
 cp configs/train/act_example.yaml configs/train/act.local.yaml
 ```
 
-`configs/train/*.yaml` 除模板外都已写入 `.gitignore`，一台机器 / 一个批次一份配置。
+`configs/train/*.yaml` 全部入库，一台机器 / 一个批次一份配置，路径和内容都可追溯。
 `train_manifest.json` 里的 `config` 记录本次实际使用的绝对路径。
 
 ## 用法

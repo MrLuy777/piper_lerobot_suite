@@ -1,0 +1,49 @@
+# ACT 正式训练配置。用 run/train_act.sh --config 指定本文件。
+#
+# 本文件分两段：
+#   1. `_run`：本仓字段，由 run/train_act.sh 读取，**不传给** lerobot（draccus 不认未知字段）
+#   2. 其余：lerobot 的 TrainPipelineConfig，字段名与上游一一对应
+#
+# 每次训练只改上面这一段；换数据集 = 改 dataset_root，换任务名 = 改 task_name。
+
+_run:
+  # 训练数据集的归档根（run/promote.sh 的输出，必须绝对路径）
+  dataset_root: /data/aaa_yz261209_tmp/piper_act_datasets/PickCubeFromCenter/20261211_1949_PickCubeFromCenter_Yellow
+  # 输出目录后缀：<output_parent>/<YYYYMMDD_HHMM>_<task_name>；只允许字母、数字、_ . -
+  # 建议带上批次标识（Green/Yellow…），否则同任务不同批次会共用同一个名字前缀
+  task_name: PickCubeFromCenter_Yellow
+  # 输出父目录（绝对路径），同分钟重跑会自动追加 _2
+  output_parent: /data/aaa_yz261209_tmp/runs
+  # 训练步数；留空或删掉这一行则按「训练集数 × 300」推导
+  steps: 36000
+  # 批大小；显存不够直接改这里
+  batch_size: 8
+  # 验证集 episode 索引（0-based，见 meta/piper_episodes.jsonl）；
+  # 留空 [] 表示不切分、全部用于训练
+  val_episodes: [15]
+
+# ── lerobot TrainPipelineConfig ─────────────────────────────────────────────
+policy:
+  type: act
+  device: cuda
+  # 上游默认 true：不关它，训练跑完会尝试往 Hub 推模型并以 401 失败
+  push_to_hub: false
+  # chunk_size / n_action_steps 与实机执行窗口绑定，改之前先看 docs/03_模型推理
+  chunk_size: 50
+  n_action_steps: 5
+  optimizer_lr: 1.0e-5
+  optimizer_weight_decay: 1.0e-4
+  kl_weight: 10.0
+
+dataset:
+  # 仓库自采数据不是 ImageNet 分布，关掉预置统计量
+  use_imagenet_stats: false
+
+num_workers: 4
+# 没有 --env 时上游会静默跳过验证，写 0 避免误读成「每 N 步验证一次」
+eval_freq: 0
+log_freq: 100
+save_freq: 400
+
+wandb:
+  enable: false
