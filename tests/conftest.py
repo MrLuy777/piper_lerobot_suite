@@ -23,6 +23,7 @@ _LAYERS = {
     "test_08_merge_meta.py": "合并层：episode 偏移或 piper_* 注解重建被改坏",
     "test_09_train_config.py": "配置层：holdout 校验或训练集推导被改坏",
     "test_10_eval_config.py": "评估层：mode 守卫、checkpoint 解析或冲突校验被改坏",
+    "test_12_infer.py": "推理层：包络/限幅顺序或 8 路观测构造被改坏",
 }
 
 _TRACE_ENABLED = os.environ.get("PIPER_TEST_TRACE", "1") not in {"", "0", "false", "False"}

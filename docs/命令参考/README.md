@@ -12,6 +12,7 @@
 | [check-can](check-can.md) | CAN 链路检查 | 00/04 CAN 链路 |
 | [check-state](check-state.md) | 从臂状态检查（只读） | 03/02 单从臂接入 |
 | [run-pose](run-pose.md) | 姿态查看 / 下发目标 / 失能 / 保持 | 03/02 单从臂接入 |
+| [run-infer](run-infer.md) | 实机推理（影子 / 闭环） | 03/04 实机推理 |
 | [check-probe](check-probe.md) | 冒烟检查（四路 CAN + 两路相机） | 01/01 冒烟 |
 | [check-record](check-record.md) | 采集前验收 | 01/03 正式采集 |
 | [run-record](run-record.md) | 采集数据 | 01/03 正式采集 |
