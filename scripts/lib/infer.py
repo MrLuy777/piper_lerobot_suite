@@ -51,6 +51,14 @@ POSE_WARN_DEG = 15.0
 ARM_NAMES = ("j1", "j2", "j3", "j4", "j5", "j6", "夹爪")
 
 
+STOP_HINTS = {
+    "stale": "先跑 scripts/check/state.sh / can.sh 看 CAN 是否在收帧",
+    "camera_stale": "查相机节点与帧率（configs/cameras.toml + v4l2-ctl）",
+    "clip_streak": "回影子看 action 与 cmd 差在哪一维，确认包络与观测对接",
+    "predict_timeout": "单次推理超 1 s：换 GPU 或降 --fps",
+}
+
+
 class ConfigError(RuntimeError):
     """契约、包络或数据集不合法，对应退出码 3。"""
 
@@ -94,6 +102,9 @@ def parse_args(argv=None):
 
     parser.add_argument("--speed", type=int, default=50, help="固件速度百分比，默认 50")
     parser.add_argument("--state-timeout", type=float, default=STATE_TIMEOUT_S)
+    parser.add_argument(
+        "--wait-fresh", type=float, default=2.0, help="开跑前等第一帧新鲜 state 的时限 s"
+    )
     parser.add_argument("--camera-timeout", type=float, default=CAMERA_TIMEOUT_S)
     parser.add_argument("--joint-step", type=float, default=JOINT_STEP_RAD)
     parser.add_argument("--gripper-step", type=float, default=GRIPPER_STEP_M)
@@ -529,6 +540,45 @@ def predict(policy, pre, post, device, observation) -> tuple[np.ndarray, float, 
     return action, elapsed_ms, bool(refill)
 
 
+def wait_fresh_state(
+    source, timeout: float, state_timeout: float = STATE_TIMEOUT_S, min_hz: float = 100.0
+):
+    """等一帧既新鲜、帧率也稳了的 state；返回 (是否等到, 最后一帧)。
+
+    刚 ConnectPort 时 SDK 的帧率估计还没收敛（实测读到过 10/0 Hz），而 `stream_hz` 是模型
+    输入，训练里是 190–210，所以不能只看时间戳。
+    """
+    deadline = time.monotonic() + max(timeout, 0.0)
+    last = None
+    while time.monotonic() < deadline:
+        frame = source.read()
+        last = frame
+        now = time.time()
+        age = max(
+            now - float(frame.state_joint_timestamp), now - float(frame.state_gripper_timestamp)
+        )
+        if (
+            0.0 <= age <= state_timeout
+            and frame.state_joint_hz >= min_hz
+            and frame.state_gripper_hz >= min_hz
+        ):
+            return True, frame
+        time.sleep(0.05)
+    return False, last
+
+
+def stream_detail(frame) -> str:
+    if frame is None:
+        return "一帧都没读到"
+    age = max(
+        time.time() - float(frame.state_joint_timestamp),
+        time.time() - float(frame.state_gripper_timestamp),
+    )
+    return (
+        f"age={age:.3f} s，{frame.state_joint_hz:.0f}/{frame.state_gripper_hz:.0f} Hz"
+    )
+
+
 # ── 下发 ──────────────────────────────────────────────────────────────────
 
 
@@ -654,6 +704,7 @@ def run_episode(session: Session, episode: int, base_command: list[float] | None
     cmd_rows = []
     steps = 0
     stop_reason = "done"
+    stop_detail = None
     started_wall = time.monotonic()
 
     next_tick = time.monotonic()
@@ -666,10 +717,12 @@ def run_episode(session: Session, episode: int, base_command: list[float] | None
                 time.sleep(delay)
             tick_started = time.perf_counter()
 
-            arm_frame = session.source.read()
+            # 顺序不能反：先取相机（第一帧可能要等抓帧线程起来），再读状态快照，
+            # 最后取 now。反过来的话，相机等待会被算进 state 的 age，第一步就假 stale。
             frames = {
                 name: grabber.latest() for name, grabber in session.grabbers.items()
             }
+            arm_frame = session.source.read()
             now_unix = time.time()
 
             if args.execute:
@@ -689,9 +742,11 @@ def run_episode(session: Session, episode: int, base_command: list[float] | None
             )
             if state_age > args.state_timeout:
                 stop_reason = "stale"
+                stop_detail = {"state_age": round(state_age, 4), "camera_age": round(camera_age, 4)}
                 break
             if camera_age > args.camera_timeout:
                 stop_reason = "camera_stale"
+                stop_detail = {"state_age": round(state_age, 4), "camera_age": round(camera_age, 4)}
                 break
 
             action, elapsed_ms, refilled = predict(
@@ -837,6 +892,7 @@ def run_episode(session: Session, episode: int, base_command: list[float] | None
         "action": action_statistics(action_rows, session.band) if action_rows else None,
         "cmd": action_statistics(cmd_rows, session.band) if cmd_rows else None,
         "stop_reason": stop_reason,
+        "stop_detail": stop_detail,
         "success": ask_label(args),
     }
 
@@ -1022,6 +1078,13 @@ def run(args) -> int:
             grabber.start()
             grabbers[name] = grabber
         arm = source.interface
+        fresh, fresh_frame = wait_fresh_state(source, args.wait_fresh, args.state_timeout)
+        if not fresh:
+            raise RuntimeError(
+                f"state 流 {args.wait_fresh:g} s 内没等到新鲜且稳定的帧（{stream_detail(fresh_frame)}）："
+                "先跑 scripts/check/state.sh 看 CAN 是否在收帧"
+            )
+        print(f"[运行] state 就绪：{stream_detail(fresh_frame)}")
 
         base_command = None
         if args.execute:
@@ -1068,10 +1131,25 @@ def run(args) -> int:
         summary["stop_reason"] = (
             summary["episodes"][-1]["stop_reason"] if summary["episodes"] else None
         )
+        bad = [
+            item
+            for item in summary["episodes"]
+            if item["stop_reason"] not in {"done", "interrupt"}
+        ]
+        for item in bad:
+            detail = item.get("stop_detail") or {}
+            print(
+                f"[失败] 第 {item['episode'] + 1} 集停于 {item['stop_reason']}"
+                f"（{detail}）→ {STOP_HINTS.get(item['stop_reason'], '见 run-infer 的失败处理')}",
+                file=sys.stderr,
+            )
+        exit_code = 1 if bad or not summary["episodes"] else 0
     except KeyboardInterrupt:
+        summary["error"] = "interrupt"
         exit_code = 130
         raise
-    except Exception:
+    except Exception as exc:
+        summary["error"] = f"{type(exc).__name__}: {exc}"
         exit_code = 1
         raise
     finally:

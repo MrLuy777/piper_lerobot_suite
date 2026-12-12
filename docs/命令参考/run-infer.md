@@ -59,6 +59,7 @@ scripts/run/infer.sh --checkpoint "$CK" --execute --episodes 5 --label success
 | `--captures-dir <目录>` | 运行目录的父目录，默认 `PIPER_CAPTURES_DIR` |
 | `--speed <百分比>` | 固件速度，默认 50 |
 | `--state-timeout <秒>` | state 超时停发，默认 0.1 |
+| `--wait-fresh <秒>` | 开跑前等 state 既新鲜、帧率又稳（≥100 Hz）的时限，默认 2 |
 | `--camera-timeout <秒>` | 相机帧超时停发，默认 0.2 |
 | `--joint-step <rad>` | 单步限幅，默认 0.05 |
 | `--gripper-step <m>` | 单步限幅，默认 0.01 |
@@ -93,7 +94,8 @@ scripts/run/infer.sh --checkpoint "$CK" --execute --episodes 5 --label success
 - `infer_summary.json`：`mode`、`checkpoint`、`dataset`、`device`、`fps`、`chunk_size`、
   `n_action_steps`、`limits`、`dataset_action_band`（数据集 action 的 `q01`/`q99`）、
   `episodes[]`（`steps`、`ach_fps`、`predict_ms{p50,p95,max}`、`late_steps`（跳过的控制拍数，
-  不是超时次数）、`refill_steps`、`clip`、`action`、`cmd`、`stop_reason`、`success`）、
+  不是超时次数）、`refill_steps`、`clip`、`action`、`cmd`、`stop_reason`、`stop_detail`、
+  `success`）、
   `success_rate`。`action` / `cmd` 是逐维 `min`/`max`/`mean`/`std` 与 `outside_q01_q99`
   （越出数据集 q01–q99 的步数）；两组影子的对比判据见
   [04_实机推理 3.1](../03_模型推理/04_实机推理.md)。
@@ -103,14 +105,14 @@ scripts/run/infer.sh --checkpoint "$CK" --execute --episodes 5 --label success
 
 | 码 | 含义 |
 |---|---|
-| 0 | 正常结束（停发并保持） |
-| 1 | 运行期失败；shell 层参数错误（缺 `--checkpoint`、未知参数）；没输入 ROLLOUT |
+| 0 | 每集都正常跑完（`stop_reason=done`） |
+| 1 | 运行期失败；安全停机（`stale` / `camera_stale` / `clip_streak` / `predict_timeout`）也算失败；shell 层参数错误（缺 `--checkpoint`、未知参数）；没输入 ROLLOUT |
 | 2 | 参数取值不合法（如 `--fps 0`），由 argparse 拒绝 |
 | 3 | checkpoint 契约、包络或数据集不合法 |
 | 130 | Ctrl-C：已停发并保持，臂仍使能 |
 
-停机原因（`stale` / `camera_stale` / `clip_streak` / `predict_timeout` / `interrupt`）写在
-`infer_summary.json` 的 `stop_reason`，不靠退出码区分。
+停机原因写 `stop_reason`；`stop_detail` 带停机那一刻的 `state_age` / `camera_age`；
+异常文本写 `error`。终端关了也能从 `infer_summary.json` 查到死因。
 
 ## 示例
 
@@ -137,6 +139,14 @@ scripts/run/infer.sh --checkpoint "$CK" --execute --record
 
 ## 失败处理
 
+- `启动即退出 1：[失败] state 流 2 s 内没等到新鲜且稳定的帧` → CAN 没通、从臂没上电，或 SDK
+  帧率估计还没收敛（打印里有 `age` 与 `Hz`），先跑
+  `scripts/check/state.sh`、`scripts/check/can.sh`；
+- `第一步就停 stale` → 看 `stop_detail.state_age`：`~1e9` 说明一帧都没收到（时间戳 0）；
+  `0.1–1 s` 说明帧过期（丢帧或 SDK 读线程卡）；脚本取帧顺序是「先相机、后状态」，
+  不要改回去；
+- `终端关掉、输出丢了` → 跑的时候接 `| tee captures/infer_<模式>.log`；死因也在
+  `infer_summary.json` 的 `error` / `stop_detail` 里；
 - `退出 3：checkpoint 契约不符` → checkpoint 与采集器 schema 不匹配，换 checkpoint；
 - `退出 3：包络与机械限位不相交` → `stats.json` 的 action 统计与这批数据不符，核对
   `--dataset` 指对了没有；

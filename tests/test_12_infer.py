@@ -5,6 +5,7 @@
 
 import json
 import sys
+import time
 from pathlib import Path
 
 import numpy as np
@@ -236,3 +237,113 @@ def test_action_statistics_counts_outside_band():
     band = {"q01": [0.5] * 7, "q99": [1.5] * 7}
     stats = infer.action_statistics([[0.0] * 7, [1.0] * 7, [2.0] * 7], band)
     assert stats["outside_q01_q99"] == [2] * 7
+
+
+class FakeSource:
+    """只返回固定年龄的一帧，用来测 stale 判据。"""
+
+    def __init__(self, age=0.0):
+        self.age = age
+
+    def read(self):
+        now = time.time()
+        return make_arm(
+            state_joint_timestamp=now - self.age, state_gripper_timestamp=now - self.age
+        )
+
+
+class FakeGrabber:
+    """first_delay 模拟"第一帧相机要等抓帧线程起来"。"""
+
+    def __init__(self, first_delay=0.0):
+        self.first_delay = first_delay
+        self.calls = 0
+
+    def latest(self, timeout=1.0):
+        self.calls += 1
+        if self.calls == 1 and self.first_delay:
+            time.sleep(self.first_delay)
+        return CameraFrame(
+            image=np.zeros((480, 640, 3), dtype=np.uint8), timestamp=time.time()
+        )
+
+    def close(self):
+        pass
+
+
+class FakePolicy:
+    def reset(self):
+        pass
+
+
+def run_shadow_episode(tmp_path, monkeypatch, source_age=0.0, first_delay=0.0):
+    monkeypatch.setattr(infer, "predict", lambda *args, **kwargs: (np.zeros(7), 1.0, True))
+    args = infer.parse_args(
+        [
+            "--checkpoint", "x",
+            "--external-camera", "a",
+            "--wrist-camera", "b",
+            "--seconds", "0.2",
+            "--fps", "30",
+            "--no-label",
+        ]
+    )
+    limits = [(0.0, 1.0)] * 6 + [(0.0, 0.068)]
+    jsonl = (tmp_path / "infer.jsonl").open("w", encoding="utf-8")
+    session = infer.Session(
+        args=args,
+        policy=FakePolicy(),
+        pre=None,
+        post=None,
+        device=None,
+        limits=limits,
+        source=FakeSource(source_age),
+        arm=None,
+        grabbers={"external": FakeGrabber(first_delay), "wrist": FakeGrabber()},
+        jsonl=jsonl,
+        run_dir=tmp_path,
+    )
+    try:
+        return infer.run_episode(session, 0, None)
+    finally:
+        jsonl.close()
+
+
+def test_first_slow_camera_does_not_look_stale(tmp_path, monkeypatch):
+    """相机第一帧慢 0.2 s，不能把等待算进 state age（否则第一步就假 stale）。"""
+    result = run_shadow_episode(tmp_path, monkeypatch, first_delay=0.2)
+    assert result["stop_reason"] == "done"
+    assert result["steps"] == 6
+    assert result["stop_detail"] is None
+
+
+def test_really_stale_state_still_stops(tmp_path, monkeypatch):
+    result = run_shadow_episode(tmp_path, monkeypatch, source_age=0.5)
+    assert result["stop_reason"] == "stale"
+    assert result["steps"] == 0
+    assert result["stop_detail"]["state_age"] > infer.STATE_TIMEOUT_S
+
+
+class FakeHzSource(FakeSource):
+    """固定帧率的源，用来测「帧率没稳住先别开跑」。"""
+
+    def __init__(self, hz):
+        super().__init__(age=0.0)
+        self.hz = hz
+
+    def read(self):
+        frame = super().read()
+        return RawArmFrame(**{**frame.__dict__, "state_joint_hz": self.hz, "state_gripper_hz": self.hz})
+
+
+def test_wait_fresh_state_rejects_unstable_hz():
+    """刚连上时 SDK 帧率估计会读出 10/0 Hz，不能拿来当观测。"""
+    ok, frame = infer.wait_fresh_state(FakeHzSource(10.0), timeout=0.1)
+    assert ok is False
+    assert frame.state_joint_hz == 10.0
+
+
+def test_wait_fresh_state_accepts_healthy_stream():
+    ok, frame = infer.wait_fresh_state(FakeHzSource(200.0), timeout=0.5)
+    assert ok is True
+    assert frame.state_joint_hz == 200.0
