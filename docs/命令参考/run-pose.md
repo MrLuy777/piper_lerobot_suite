@@ -74,6 +74,11 @@ DS=../piper_act_datasets/PickCubeFromCenter/20261211_1949_PickCubeFromCenter_Yel
 scripts/run/pose.sh --show --from-dataset "$DS"        # 先看差多少
 scripts/run/pose.sh --goto --from-dataset "$DS" --dry-run
 scripts/run/pose.sh --goto --from-dataset "$DS"        # 输入 GOTO
+
+# 手扶：失能 → 拖 → 使能 → 看差
+scripts/run/pose.sh --release                          # 输入 RELEASE
+scripts/run/pose.sh --hold                             # 拖好后输入 HOLD
+scripts/run/pose.sh --show --from-dataset "$DS"
 ```
 
 ## 失败处理
