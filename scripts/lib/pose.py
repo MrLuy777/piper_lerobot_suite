@@ -1,4 +1,4 @@
-"""姿态操作：读当前位姿、按数据集算目标、低速步进过去、失能与保持。
+"""姿态操作：读当前位姿、按数据集算目标、下发目标、失能与保持。
 
 由 scripts/run/pose.sh 调用；参数、退出码与失败处理见 docs/命令参考/run-pose.md。
 --show 只读；--goto / --release / --hold 会改臂的状态，必须显式指定并在终端确认。
@@ -27,7 +27,7 @@ def parse_args(argv=None):
     parser = argparse.ArgumentParser(description="Piper 姿态操作")
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--show", action="store_true", help="只读：打印当前位姿与偏差")
-    action.add_argument("--goto", action="store_true", help="低速步进到目标位姿")
+    action.add_argument("--goto", action="store_true", help="一次下发目标，固件按 --speed 插值")
     action.add_argument("--release", action="store_true", help="失能，臂变软（会塌）")
     action.add_argument("--hold", action="store_true", help="以当前位姿为目标重新使能")
 
@@ -36,8 +36,6 @@ def parse_args(argv=None):
     parser.add_argument("--from-dataset", default=None, help="从数据集 episode 首帧算目标")
     parser.add_argument("--episodes", default=None, help="参与平均的 episode，逗号分隔；默认全部")
     parser.add_argument("--tol", type=float, default=15.0, help="--show 的容差（度）")
-    parser.add_argument("--step-deg", type=float, default=1.0, help="每步步长（度）")
-    parser.add_argument("--period-ms", type=int, default=100, help="每步间隔（毫秒）")
     parser.add_argument("--speed", type=int, default=10, help="固件速度百分比")
     parser.add_argument("--yes", action="store_true", help="跳过终端确认（脚本里用）")
     parser.add_argument("--dry-run", action="store_true", help="只打印计划，不动臂")
@@ -187,13 +185,11 @@ def goto(arm, args) -> int:
 
     wait_fresh(arm)
     start_deg, start_grip = read_pose(arm)
-    deltas = [target - value for target, value in zip(target_deg, start_deg, strict=True)]
-    steps = max(1, math.ceil(max(abs(value) for value in deltas) / args.step_deg))
-    seconds = steps * args.period_ms / 1000.0
+    distance = max(abs(t - v) for t, v in zip(target_deg, start_deg, strict=True))
 
     print(f"[当前] {format_pose(start_deg, start_grip)}")
     print(f"[目标] {format_pose(target_deg, target_grip)}")
-    print(f"[计划] 插值 {steps} 步 × {args.period_ms} ms ≈ {seconds:.1f} s，固件速度 {args.speed}%")
+    print(f"[计划] 一次下发目标，固件速度 {args.speed}%；最大关节位移 {distance:.1f}°")
     if args.dry_run:
         print("[计划] --dry-run，不动臂")
         return 0
@@ -209,33 +205,33 @@ def goto(arm, args) -> int:
         while time.monotonic() < deadline and not all(arm.GetArmEnableStatus()):
             time.sleep(0.1)
 
-    timeout = time.monotonic() + seconds * 3 + 10.0
-    last = start_deg
-    last_move_t = time.monotonic()
-    # 夹爪只在动之前设一次：0x159 每帧都带 enable+clear_err，跟着步进重复发会持续抽动
+    # 夹爪只设一次：0x159 每帧都带 enable+clear_err，跟着运动重复发会持续抽动
     if abs(target_grip - start_grip) > 0.5:
         send_pose(arm, start_deg, target_grip, min(args.speed, 10))
         time.sleep(0.5)
-    try:
-        for index in range(1, steps + 1):
-            ratio = index / steps
-            command = [
-                value + delta * ratio for value, delta in zip(start_deg, deltas, strict=True)
-            ]
-            # 步进期间不碰夹爪：0x159 每帧都带 enable+clear_err，10 Hz 重复下发会让夹爪抽动
-            send_pose(arm, command, None, args.speed)
-            time.sleep(args.period_ms / 1000.0)
 
+    # 一次下发，交给固件插值。逐帧喂中间目标时，固件对每个目标都做一次加速→减速到 0，
+    # 1° 在 10% 速度下 55 ms 就走完，剩下的时间停着等下一帧，表现为 10 Hz 顿挫。
+    send_pose(arm, target_deg, None, args.speed)
+
+    timeout = time.monotonic() + max(20.0, distance * 0.5) + 10.0
+    last = start_deg
+    last_move_t = time.monotonic()
+    try:
+        while True:
+            time.sleep(0.1)
             actual_deg, _ = read_pose(arm)
-            if max(abs(a - b) for a, b in zip(actual_deg, last, strict=True)) > 0.2:
+            if max(abs(a - t) for a, t in zip(actual_deg, target_deg, strict=True)) <= 0.5:
+                break
+            if max(abs(a - b) for a, b in zip(actual_deg, last, strict=True)) > 0.15:
                 last, last_move_t = actual_deg, time.monotonic()
-            elif time.monotonic() - last_move_t > 1.5:
-                print("[错误] 关节 1.5 s 没有位移，可能卡住或目标不可达，已停发", file=sys.stderr)
+            elif time.monotonic() - last_move_t > 2.0:
                 send_pose(arm, actual_deg, None, args.speed)
+                print("[错误] 2 s 没有位移，可能卡住或目标不可达，已停发", file=sys.stderr)
                 return 1
             if time.monotonic() > timeout:
-                print("[错误] 超过预计时长 3 倍仍未到位，已停发", file=sys.stderr)
                 send_pose(arm, actual_deg, None, args.speed)
+                print("[错误] 超时仍未到位，已停发", file=sys.stderr)
                 return 1
     except KeyboardInterrupt:
         actual_deg, _ = read_pose(arm)
@@ -243,14 +239,9 @@ def goto(arm, args) -> int:
         print("\n[中断] 停在当前位姿", file=sys.stderr)
         return 130
 
-    send_pose(arm, target_deg, None, args.speed)
-    time.sleep(0.3)
     actual_deg, actual_grip = read_pose(arm)
     print(f"[到达] {format_pose(actual_deg, actual_grip)}")
-    worst = max(abs(a - b) for a, b in zip(actual_deg, target_deg, strict=True))
-    if worst > 1.0:
-        print(f"[FAIL] 与目标还差 {worst:.1f}°，检查限位或负载", file=sys.stderr)
-        return 1
+    worst = max(abs(a - t) for a, t in zip(actual_deg, target_deg, strict=True))
     print(f"[PASS] 与目标相差 {worst:.1f}°")
     return 0
 
