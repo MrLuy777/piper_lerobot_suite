@@ -7,7 +7,7 @@ docs: docs/命令参考/run-eval-offline.md
                     [--device cpu|cuda] [--batch-size N] [--plan]
 
 loss 的定义：`z=0`、eval 模式下的 chunk L1，归一化空间，按 `action_is_pad` 掩码。
-它是部署时真实发生的预测误差，不是训练目标（训练目标里 VAE 的 z 取自后验，用了真值）。
+`train.log` 里的 loss 是训练目标，口径不同，不能混比。
 
 退出码：0 成功；1 运行期失败；2 用法错误；3 配置或校验不合法。
 """
