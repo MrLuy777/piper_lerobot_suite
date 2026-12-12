@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # docs: docs/命令参考/run-infer.md
 # 实机推理入口：影子只记录、--execute 才下发；取状态与双相机，按 checkpoint 的策略循环。
-# 设计：影子与闭环同一入口，安全逻辑（先发位姿再使能、包络限幅、超时停发）只在 lib/infer.py 一份。
+# 设计：参数全量透传给 lib/infer.py，bash 只看 --plan（决定要不要读相机配置）；安全逻辑只在
+#       lib/infer.py 一份，选项校验只在一处（argparse），这里不维护白名单。
 set -euo pipefail
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -32,67 +33,30 @@ usage() {
   --can <名称>             CAN 接口，默认 $PIPER_CAN
   --run-dir <目录>         指定运行目录；默认 captures/<时间戳>_infer_<模式>_<步数>
   --speed <百分比>         固件速度，默认 50
+  --wait-fresh <秒>        开跑前等 state 新鲜且帧率稳的时限，默认 2
   --no-gripper             闭环时全程不动夹爪
   --yes                    跳过 ROLLOUT 确认（脚本里用）
   -h, --help               显示本帮助并退出
 
-完整说明：docs/命令参考/run-infer.md
+其余选项见 lib/infer.py 的 --help；完整说明：docs/命令参考/run-infer.md
 EOF
 }
 
-VALUE_OPTS="--dataset --fps --seconds --episodes --n-action-steps --device --action-stream
- --label --seed --can --run-dir --speed --state-timeout --camera-timeout --joint-step
- --gripper-step --max-clip-streak --predict-limit-ms --gripper-effort --gripper-interval
- --gripper-deadband"
-
-ARGS=()
 PLAN=0
 CHECKPOINT=""
-
-while (($# > 0)); do
-    case "$1" in
+PREV=""
+for arg in "$@"; do
+    case "$arg" in
         -h | --help)
             usage
             exit 0
             ;;
-        --plan | --execute | --yes | --record | --no-gripper | --no-label)
-            [[ "$1" == "--plan" ]] && PLAN=1
-            ARGS+=("$1")
-            shift
-            ;;
-        --checkpoint)
-            [[ $# -ge 2 ]] || die "--checkpoint 需要一个路径"
-            CHECKPOINT="$2"
-            ARGS+=("$1" "$2")
-            shift 2
-            ;;
-        --checkpoint=*)
-            CHECKPOINT="${1#*=}"
-            ARGS+=("$1")
-            shift
-            ;;
-        --*=*)
-            key="${1%%=*}"
-            if [[ " $VALUE_OPTS " == *" $key "* ]]; then
-                ARGS+=("$1")
-                shift
-            else
-                die "未知参数：$1"
-            fi
-            ;;
-        *)
-            if [[ " $VALUE_OPTS " == *" $1 "* ]]; then
-                [[ $# -ge 2 ]] || die "$1 需要一个值"
-                ARGS+=("$1" "$2")
-                shift 2
-            else
-                die "未知参数：$1"
-            fi
-            ;;
+        --plan) PLAN=1 ;;
+        --checkpoint=*) CHECKPOINT="${arg#*=}" ;;
     esac
+    [[ "$PREV" == "--checkpoint" ]] && CHECKPOINT="$arg"
+    PREV="$arg"
 done
-
-[[ -n "$CHECKPOINT" ]] || die "需要 --checkpoint <.../pretrained_model>"
 
 # 计划模式不打开设备：相机配置能读就读，读不到也不拦
 if ((PLAN)); then
@@ -102,18 +66,18 @@ if ((PLAN)); then
 else
     read_cameras
 fi
+
+ARGS=(--can "$PIPER_CAN" --captures-dir "$PIPER_CAPTURES_DIR")
 if [[ -n "${CAM_EXT:-}" ]]; then
     ARGS+=(--external-camera "$CAM_EXT" --wrist-camera "$CAM_WRI"
         --width "$CAM_WIDTH" --height "$CAM_HEIGHT" --camera-fps "$CAM_FPS")
 fi
+ARGS+=("$@")
 
 need_uv
 need_venv
 
-if ((PLAN)); then
-    say "模式：plan（只校验契约与包络）"
-fi
-say "checkpoint：$CHECKPOINT"
+((PLAN)) && say "模式：plan（只校验契约与包络）"
+[[ -n "$CHECKPOINT" ]] && say "checkpoint：$CHECKPOINT"
 
-uv run --no-sync python "$REPO/scripts/lib/infer.py" \
-    --can "$PIPER_CAN" --captures-dir "$PIPER_CAPTURES_DIR" "${ARGS[@]}"
+uv run --no-sync python "$REPO/scripts/lib/infer.py" "${ARGS[@]}"

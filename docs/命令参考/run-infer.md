@@ -29,6 +29,10 @@ scripts/run/infer.sh --checkpoint "$CK" --execute --episodes 5 --label success
 
 `--plan` 不打开 CAN、不打开相机、不创建运行目录，只读 checkpoint 与数据集的元数据。
 
+选项校验只有一处：`scripts/run/infer.sh` 把参数原样透传给 `scripts/lib/infer.py`，bash 只
+多看一个 `--plan`（决定要不要读相机配置）。不要在 shell 里加选项白名单——2026-12-12 加过一次，
+`--action-stream` 被当成未知参数，脚本 0.05 s 就退出了。
+
 ## 两种模式
 
 | 模式 | 命令 | 写控制帧 | 动作流填法 |
@@ -106,8 +110,8 @@ scripts/run/infer.sh --checkpoint "$CK" --execute --episodes 5 --label success
 | 码 | 含义 |
 |---|---|
 | 0 | 每集都正常跑完（`stop_reason=done`） |
-| 1 | 运行期失败；安全停机（`stale` / `camera_stale` / `clip_streak` / `predict_timeout`）也算失败；shell 层参数错误（缺 `--checkpoint`、未知参数）；没输入 ROLLOUT |
-| 2 | 参数取值不合法（如 `--fps 0`），由 argparse 拒绝 |
+| 1 | 运行期失败；安全停机（`stale` / `camera_stale` / `clip_streak` / `predict_timeout`）也算失败；没输入 ROLLOUT |
+| 2 | 参数错误：未知选项、缺 `--checkpoint`、取值不合法（如 `--fps 0`），全部由 argparse 拒绝 |
 | 3 | checkpoint 契约、包络或数据集不合法 |
 | 130 | Ctrl-C：已停发并保持，臂仍使能 |
 
@@ -147,6 +151,7 @@ scripts/run/infer.sh --checkpoint "$CK" --execute --record
   不要改回去；
 - `终端关掉、输出丢了` → 跑的时候接 `| tee captures/infer_<模式>.log`；死因也在
   `infer_summary.json` 的 `error` / `stop_detail` 里；
+- `退出 2：unrecognized arguments` → 选项拼错或本版没有该选项，对照上面的选项表；
 - `退出 3：checkpoint 契约不符` → checkpoint 与采集器 schema 不匹配，换 checkpoint；
 - `退出 3：包络与机械限位不相交` → `stats.json` 的 action 统计与这批数据不符，核对
   `--dataset` 指对了没有；

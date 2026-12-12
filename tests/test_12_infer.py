@@ -4,6 +4,7 @@
 """
 
 import json
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -347,3 +348,24 @@ def test_wait_fresh_state_accepts_healthy_stream():
     ok, frame = infer.wait_fresh_state(FakeHzSource(200.0), timeout=0.5)
     assert ok is True
     assert frame.state_joint_hz == 200.0
+
+
+INFER_SH = Path(__file__).resolve().parents[1] / "scripts" / "run" / "infer.sh"
+
+
+def test_infer_sh_help_works():
+    result = subprocess.run(
+        ["bash", str(INFER_SH), "--help"], capture_output=True, text=True, check=False
+    )
+    assert result.returncode == 0
+    assert "--action-stream" in result.stdout
+
+
+def test_infer_sh_passes_all_args_through():
+    """选项校验只在 argparse 一处：bash 不维护白名单。
+
+    失败=又加了白名单常量（曾把 --action-stream 当未知参数，脚本 0.05 s 就退出）。
+    """
+    text = INFER_SH.read_text(encoding="utf-8")
+    assert 'ARGS+=("$@")' in text
+    assert "VALUE_OPTS" not in text
