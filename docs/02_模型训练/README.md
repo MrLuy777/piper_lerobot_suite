@@ -3,7 +3,7 @@
 ## 阶段目标
 
 确认数据集能被现版 loader 读入、训练循环能前进；正式训练走 `run/train_act.sh`，
-按 `configs/train/act.yaml` 固定口径，产物自带 manifest 与净化配置。
+按 `--config` 指定的训练配置（模板 [`configs/train/act_example.yaml`](../../configs/train/act_example.yaml)），产物自带 manifest 与净化配置。
 
 ## 步骤
 

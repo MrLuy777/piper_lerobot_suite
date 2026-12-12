@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # docs: docs/命令参考/run-train-act.md
-# 正式训练入口：读 configs/train/act.yaml，切分数据集、生成净化配置、调用 lerobot-train、落 manifest。
-# 设计：配置只有一个来源（act.yaml），本脚本不提供单项覆盖，避免训练参数散落到命令行历史里。
+# 正式训练入口：读 --config 指定的训练配置，切分数据集、生成净化配置、调用 lerobot-train、落 manifest。
+# 设计：一次训练只认一份配置（--config），本脚本不提供单项覆盖，避免训练参数散落到命令行历史里。
 set -euo pipefail
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -10,19 +10,22 @@ source "$REPO/scripts/lib.sh"
 
 usage() {
     cat <<EOF
-用法：scripts/run/train_act.sh [选项]
+用法：scripts/run/train_act.sh --config <训练配置> [选项]
 
 选项：
-  --plan    只打印解析结果，不切分、不训练、不创建目录
-  -h, --help  显示本帮助并退出
+  --config <yaml>  必填；训练配置路径，相对路径按仓库根解析
+  --plan           只打印解析结果，不切分、不训练、不创建目录
+  -h, --help       显示本帮助并退出
 
 说明：数据集、任务名、输出父目录、步数、批大小、验证集索引全部在
-      configs/train/act.yaml 里改，命令行不接受单项覆盖。
+      --config 指定的 yaml 里改，命令行不接受单项覆盖。
+      没有现成配置时，从 configs/train/act_example.yaml 复制一份。
 
 完整说明：docs/命令参考/run-train-act.md
 EOF
 }
 
+CONFIG=""
 PLAN=0
 while (($# > 0)); do
     case "$1" in
@@ -30,21 +33,35 @@ while (($# > 0)); do
             usage
             exit 0
             ;;
+        --config)
+            [[ $# -ge 2 ]] || die "--config 需要一个 yaml 路径"
+            CONFIG="$2"
+            shift 2
+            ;;
+        --config=*)
+            CONFIG="${1#*=}"
+            shift
+            ;;
         --plan)
             PLAN=1
             shift
             ;;
         *)
-            die "未知参数：$1（训练参数请改 configs/train/act.yaml）"
+            die "未知参数：$1（训练配置用 --config <yaml> 指定）"
             ;;
     esac
 done
 
+[[ -n "$CONFIG" ]] ||
+    die "缺少必填参数：--config <训练配置>（模板：configs/train/act_example.yaml）"
+[[ "$CONFIG" == /* ]] || CONFIG="$REPO/${CONFIG#./}"
+[[ -f "$CONFIG" ]] || die "训练配置不存在：$CONFIG"
+if [[ "$(realpath -m "$CONFIG")" == "$(realpath -m "$REPO/configs/train/act_example.yaml")" ]]; then
+    die "act_example.yaml 是模板，先复制成自己的配置（如 configs/train/act.local.yaml）再训练"
+fi
+
 need_uv
 need_venv
-
-CONFIG="$REPO/configs/train/act.yaml"
-[[ -f "$CONFIG" ]] || die "缺少训练配置：$CONFIG"
 
 RUN_DATASET_ROOT=""
 RUN_TASK_NAME=""
@@ -79,7 +96,7 @@ _load_train_vars() {
 
 _load_train_vars
 
-[[ -n "$RUN_DATASET_ROOT" ]] || die "act.yaml 的 dataset_root 为空"
+[[ -n "$RUN_DATASET_ROOT" ]] || die "训练配置 $CONFIG 的 dataset_root 为空"
 [[ -d "$RUN_DATASET_ROOT/meta" ]] ||
     die "不是 LeRobot 数据集根：$RUN_DATASET_ROOT"
 
@@ -105,6 +122,7 @@ TRAIN_OUT="$OUT_DIR/train_out"
 RESOLVED="$OUT_DIR/resolved_config.yaml"
 
 echo
+say "训练配置：$CONFIG"
 say "任务：$RUN_TASK_NAME"
 say "数据集：$RUN_DATASET_ROOT（$RUN_EPISODES 集 / $RUN_FRAMES 帧 / $RUN_SCHEMA）"
 if [[ -n "$RUN_VAL_EPISODES" ]]; then
@@ -135,7 +153,7 @@ fi
 uv run --no-sync python "$REPO/scripts/lib/train_config.py" render \
     "$CONFIG" "$RESOLVED" "$RUN_DATASET_ROOT" "$TRAIN_ROOT" "$TRAIN_OUT" ||
     die "生成训练配置失败"
-say "配置：$RESOLVED"
+say "生成配置：$RESOLVED"
 
 # ── 3) 闸门：数据集校验 ────────────────────────────────────────────────────
 CHECK_LOG="$OUT_DIR/dataset_check.log"

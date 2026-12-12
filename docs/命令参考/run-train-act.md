@@ -4,27 +4,40 @@
 
 ## 用途
 
-读 [`configs/train/act.yaml`](../../configs/train/act.yaml)，按其中的 `_run` 段切分数据集、
-生成净化后的 lerobot 配置，调用 `lerobot-train`，结束时写 `train_manifest.json`。
+读 `--config` 指定的训练配置，按其中的 `_run` 段切分数据集、生成净化后的 lerobot 配置，
+调用 `lerobot-train`，结束时写 `train_manifest.json`。
 
-命令行**不接受**任何训练参数——数据集、任务名、输出父目录、步数、批大小、验证集索引
-只有 `act.yaml` 一个来源。理由和采集侧一致：参数分散到命令行历史里，事后无法追。
+命令行**不接受**单项训练参数——数据集、任务名、输出父目录、步数、批大小、验证集索引
+只有 `--config` 指定的那一份 yaml 是来源。理由和采集侧一致：参数分散到命令行历史里，事后无法追。
+
+## 配置来源
+
+[`configs/train/act_example.yaml`](../../configs/train/act_example.yaml) 是入库模板；
+真实配置复制到 `configs/train/` 下并改 `_run`，例如：
+
+```bash
+cp configs/train/act_example.yaml configs/train/act.local.yaml
+```
+
+`configs/train/*.yaml` 除模板外都已写入 `.gitignore`，一台机器 / 一个批次一份配置。
+`train_manifest.json` 里的 `config` 记录本次实际使用的绝对路径。
 
 ## 用法
 
 ```bash
-scripts/run/train_act.sh --plan      # 只打印解析结果：数据集、集数、切分、步数、输出目录
-scripts/run/train_act.sh             # 切分 → 校验 → 训练 → 写 manifest
+scripts/run/train_act.sh --config configs/train/act.local.yaml --plan   # 只看解析结果
+scripts/run/train_act.sh --config configs/train/act.local.yaml          # 切分 → 校验 → 训练 → 写 manifest
 ```
 
 ## 选项
 
 | 选项 | 说明 |
 |---|---|
+| `--config <yaml>` | 必填；训练配置路径，相对路径按仓库根解析，不能指向模板本身 |
 | `--plan` | 只打印解析结果，不切分、不训练、不创建目录 |
 | `-h, --help` | 显示帮助并退出 |
 
-## 配置项（`configs/train/act.yaml` 的 `_run`）
+## 配置项（`--config` 指定 yaml 的 `_run`）
 
 | 键 | 必填 | 约束 | 说明 |
 |---|---|---|---|
@@ -59,7 +72,7 @@ scripts/run/train_act.sh             # 切分 → 校验 → 训练 → 写 mani
 
 ## 执行顺序
 
-1. 读 `_run` 并校验；从 `meta/info.json` 取集数、帧数、schema 版本
+1. 读 `--config` 指定 yaml 的 `_run` 并校验；从 `meta/info.json` 取集数、帧数、schema 版本
 2. 算输出目录（复用则加序号）
 3. `val_episodes` 非空 → 调 `scripts/lib/split_dataset.py` 切出 train/val
 4. 生成 `resolved_config.yaml`：`_run` 剥离，注入 `dataset.root`、`output_dir`、`steps`、
@@ -81,6 +94,9 @@ scripts/run/train_act.sh             # 切分 → 校验 → 训练 → 写 mani
 
 ## 失败处理
 
+- `缺少必填参数：--config` → 从 `configs/train/act_example.yaml` 复制一份再改；
+- `act_example.yaml 是模板` → 模板不能直接训练，复制成自己的配置；
+- `训练配置不存在` → 相对路径按仓库根解析，先确认文件在 `configs/train/` 下；
 - `不是 LeRobot 数据集根` → `dataset_root` 指错，用 `check/dataset.sh` 确认过的归档根；
 - `val 索引越界` → 索引是 0-based，范围 `0..集数-1`；合并多组数据后索引会全局重排，需按新数据集重选；
 - `数据集校验未通过` → 见输出目录里的 `dataset_check.log`，先修数据，不要绕过闸门；

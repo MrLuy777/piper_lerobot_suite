@@ -165,5 +165,5 @@ if ((check_status != 0)); then
 fi
 
 say "合并完成：$TARGET"
-say "下一步：把 configs/train/act.yaml 的 dataset_root 指到上面的路径，"
+say "下一步：从 configs/train/act_example.yaml 复制配置，把 dataset_root 指到上面的路径，"
 say "        val_episodes 从 0..$((EPISODES - 1)) 里重选，task_name 建议带上批次标识。"

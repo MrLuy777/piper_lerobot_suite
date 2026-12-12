@@ -1,10 +1,10 @@
-"""训练配置：校验 `act.yaml` 的 `_run` 段，输出 shell 变量或净化后的 lerobot 配置。
+"""训练配置：校验训练配置的 `_run` 段，输出 shell 变量或净化后的 lerobot 配置。
 
 docs: docs/命令参考/run-train-act.md
 
 用法：
-    train_config.py run <act.yaml>
-    train_config.py render <act.yaml> <输出 yaml> <源数据集根> <训练根> <output_dir>
+    train_config.py run <config.yaml>
+    train_config.py render <config.yaml> <输出 yaml> <源数据集根> <训练根> <output_dir>
 
 `val_episodes` 的索引是相对**源数据集**的，所以 render 要用源根校验、用训练根训练
 （切分后训练根少几集，拿它校验 val 索引必然越界）。
@@ -191,19 +191,19 @@ def cmd_render(
 def main(argv: list[str]) -> int:
     if len(argv) < 2:
         return _fail(
-            "用法：train_config.py run <act.yaml> | render <act.yaml> <out> <源根> <训练根> <output_dir>", 2
+            "用法：train_config.py run <config.yaml> | render <config.yaml> <out> <源根> <训练根> <output_dir>", 2
         )
     command, *rest = argv
 
     try:
         if command == "run":
             if len(rest) != 1:
-                return _fail("用法：train_config.py run <act.yaml>", 2)
+                return _fail("用法：train_config.py run <config.yaml>", 2)
             return cmd_run(Path(rest[0]))
         if command == "render":
             if len(rest) != 5:
                 return _fail(
-                    "用法：train_config.py render <act.yaml> <输出 yaml> <源数据集根> <训练根> <output_dir>",
+                    "用法：train_config.py render <config.yaml> <输出 yaml> <源数据集根> <训练根> <output_dir>",
                     2,
                 )
             return cmd_render(Path(rest[0]), Path(rest[1]), rest[2], rest[3], rest[4])

@@ -1,26 +1,29 @@
-# ACT 正式训练配置。命令行入口只有 `--plan`，其余全部改在这里。
+# ACT 正式训练配置模板。复制成自己的配置后再改：
+#   cp configs/train/act_example.yaml configs/train/act.local.yaml
+#   scripts/run/train_act.sh --config configs/train/act.local.yaml --plan
 #
 # 本文件分两段：
 #   1. `_run`：本仓字段，由 run/train_act.sh 读取，**不传给** lerobot（draccus 不认未知字段）
 #   2. 其余：lerobot 的 TrainPipelineConfig，字段名与上游一一对应
 #
-# 每次训练只改上面这一段；换数据集 = 改 dataset_root，换任务名 = 改 task_name。
+# 一次训练只认 --config 指定的那一份；换数据集 = 改 dataset_root，换任务名 = 改 task_name。
+# 本文件是模板，train_act.sh 会拒绝直接拿它训练；具体配置放在 configs/train/*.yaml（不入库）。
 
 _run:
   # 训练数据集的归档根（run/promote.sh 的输出，必须绝对路径）
-  dataset_root: /data/aaa_yz261209_tmp/piper_act_datasets/PickCubeFromCenter/20261211_1843_PickCubeFromCenter_Yellow
+  dataset_root: /path/to/piper_act_datasets/PickCubeFromCenter/<batch>
   # 输出目录后缀：<output_parent>/<YYYYMMDD_HHMM>_<task_name>；只允许字母、数字、_ . -
   # 建议带上批次标识（Green/Yellow…），否则同任务不同批次会共用同一个名字前缀
-  task_name: PickCubeFromCenter_Yellow
+  task_name: PickCubeFromCenter_<batch>
   # 输出父目录（绝对路径），同分钟重跑会自动追加 _2
-  output_parent: /data/aaa_yz261209_tmp/runs
+  output_parent: /path/to/runs
   # 训练步数；留空或删掉这一行则按「训练集数 × 300」推导
   steps: 2400
   # 批大小；显存不够直接改这里
   batch_size: 8
   # 验证集 episode 索引（0-based，见 meta/piper_episodes.jsonl）；
   # 留空 [] 表示不切分、全部用于训练
-  val_episodes: [7]
+  val_episodes: []
 
 # ── lerobot TrainPipelineConfig ─────────────────────────────────────────────
 policy:
