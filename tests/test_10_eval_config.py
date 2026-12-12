@@ -181,3 +181,28 @@ def test_train_episodes_overlapping_main_group_is_rejected(tmp_path: Path) -> No
     root = make_dataset(tmp_path, episodes=4)
     with pytest.raises(ConfigError, match="重复"):
         load_config(write_config(tmp_path, root, episodes=[3], train_episodes=[3, 0]))
+
+
+def test_checkpoint_list_resolves_in_order(tmp_path: Path) -> None:
+    """checkpoint 列表按给定顺序展开；失败=多选退化成单选或乱序"""
+    root = make_dataset(tmp_path)
+    run = make_run(tmp_path, root, steps=(400, 800, 1600))
+    config, _ = load_config(write_config(tmp_path, root, run=run, checkpoint=[1600, 400]))
+    checkpoints = resolve_checkpoints(resolve_run(config, None), config["checkpoint"])
+    assert [item["step"] for item in checkpoints] == [1600, 400]
+
+
+def test_checkpoint_list_rejects_latest(tmp_path: Path) -> None:
+    """latest/all 是展开语义，不能混进列表；失败=列表里出现不确定项"""
+    root = make_dataset(tmp_path)
+    with pytest.raises(ConfigError, match="latest"):
+        load_config(write_config(tmp_path, root, checkpoint=[400, "latest"]))
+
+
+def test_checkpoint_list_dedupes(tmp_path: Path) -> None:
+    """重复步数去重，保持首次出现顺序；失败=同一 checkpoint 被评两遍"""
+    root = make_dataset(tmp_path)
+    run = make_run(tmp_path, root, steps=(400, 800))
+    config, _ = load_config(write_config(tmp_path, root, run=run, checkpoint=[800, 400, 800]))
+    checkpoints = resolve_checkpoints(resolve_run(config, None), config["checkpoint"])
+    assert [item["step"] for item in checkpoints] == [800, 400]

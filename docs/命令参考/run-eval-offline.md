@@ -33,7 +33,7 @@ scripts/run/eval_offline.sh --config configs/eval/act.local.yaml
 |---|---|---|
 | `mode` | 是 | 必须 `eval`，防训练配置误传 |
 | `run` | 是 | 训练产物目录（含 `train_out/checkpoints`） |
-| `checkpoint` | 是 | `latest` / `all` / 步数 / 绝对路径 |
+| `checkpoint` | 是 | `latest` / `all` / 步数 / 绝对路径 / 列表（如 `[4000, 12000]`） |
 | `dataset_root` | 是 | 评估数据集根 |
 | `episodes` | 是 | 非空整数列表，0-based |
 | `train_episodes` | 否 | 附加组：`[]` 关闭 / `rest` 全集−episodes / 整数列表 |

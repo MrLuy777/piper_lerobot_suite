@@ -12,7 +12,7 @@ mode: eval
 # 训练产物目录（含 train_out/checkpoints 与 train_manifest.json）
 run: /path/to/runs/YYYYMMDD_HHMM_<task>
 
-# latest | all | 步数（如 36000）| checkpoint 的绝对路径
+# latest | all | 步数（如 36000）| checkpoint 的绝对路径 | 列表（如 [4000, 12000]）
 checkpoint: latest
 
 # 评估用的数据集根与 episode 索引；跨布局评测时换成另一批数据的根

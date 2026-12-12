@@ -98,9 +98,25 @@ def load_config(path: Path) -> tuple[dict, dict]:
     if bad:
         raise ConfigError(f"episodes 越界 {bad}，有效范围 0..{meta['episodes'] - 1}")
 
-    checkpoint = str(data.get("checkpoint") or "").strip()
-    if not checkpoint:
-        raise ConfigError("checkpoint 不能为空（latest | all | 步数 | 绝对路径）")
+    raw_ckpt = data.get("checkpoint")
+    if isinstance(raw_ckpt, list):
+        if not raw_ckpt:
+            raise ConfigError("checkpoint 列表不能为空")
+        specs = []
+        for item in raw_ckpt:
+            if isinstance(item, bool) or not isinstance(item, (int, str)):
+                raise ConfigError(f"checkpoint 列表只接受步数或绝对路径，当前含 {item!r}")
+            text = str(item).strip()
+            if text in {"latest", "all"}:
+                raise ConfigError(f"checkpoint 列表里不能用 {text}（它是展开语义，单独用）")
+            if not text:
+                raise ConfigError("checkpoint 列表里有空值")
+            specs.append(text)
+        checkpoint = list(dict.fromkeys(specs))
+    elif isinstance(raw_ckpt, str) and raw_ckpt.strip():
+        checkpoint = raw_ckpt.strip()
+    else:
+        raise ConfigError("checkpoint 不能为空（latest | all | 步数 | 绝对路径 | 列表）")
 
     # 可选附加组：除了 episodes 再评一组训练集，各自出一个 loss。
     # [] / 省略 = 关闭；rest = 全集 − episodes；列表 = 指定集。
@@ -152,7 +168,17 @@ def resolve_run(config: dict, override: str | None) -> Path:
     return run
 
 
-def resolve_checkpoints(run: Path, spec: str) -> list[dict]:
+def resolve_checkpoints(run: Path, spec: str | list[str]) -> list[dict]:
+    """spec 单值时可以是 latest / all / 步数 / 路径；列表时逐项展开再合并。"""
+    if isinstance(spec, list):
+        out = []
+        for item in spec:
+            out.extend(_resolve_one(run, item))
+        return out
+    return _resolve_one(run, spec)
+
+
+def _resolve_one(run: Path, spec: str) -> list[dict]:
     ckpt_root = run / "train_out" / "checkpoints"
 
     def describe(path: Path, label: str) -> dict:
