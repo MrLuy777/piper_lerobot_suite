@@ -91,9 +91,12 @@ scripts/run/infer.sh --checkpoint "$CK" --execute --episodes 5 --label success
   `step_ms`、`stream_age[4]`、`camera_age[2]`、`hz[4]`、`state[7]`、`action[7]`（策略原始输出）、
   `cmd[7]`（包络 + 单步限幅后的实际目标）、`clip{limit,step,streak}`、`sent`、`gripper_sent`。
 - `infer_summary.json`：`mode`、`checkpoint`、`dataset`、`device`、`fps`、`chunk_size`、
-  `n_action_steps`、`limits`、`episodes[]`（`steps`、`ach_fps`、`predict_ms{p50,p95,max}`、
-  `late_steps`（跳过的控制拍数，不是超时次数）、`refill_steps`、`clip`、`stop_reason`、
-  `success`）、`success_rate`。
+  `n_action_steps`、`limits`、`dataset_action_band`（数据集 action 的 `q01`/`q99`）、
+  `episodes[]`（`steps`、`ach_fps`、`predict_ms{p50,p95,max}`、`late_steps`（跳过的控制拍数，
+  不是超时次数）、`refill_steps`、`clip`、`action`、`cmd`、`stop_reason`、`success`）、
+  `success_rate`。`action` / `cmd` 是逐维 `min`/`max`/`mean`/`std` 与 `outside_q01_q99`
+  （越出数据集 q01–q99 的步数）；两组影子的对比判据见
+  [04_实机推理 3.1](../03_模型推理/04_实机推理.md)。
 - `episode<N>.mp4`：只在 `--record` 时生成。
 
 ## 退出码

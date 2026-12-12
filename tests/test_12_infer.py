@@ -220,3 +220,19 @@ def test_resolve_dataset_root_requires_stats(tmp_path):
     )
     with pytest.raises(infer.ConfigError):
         infer.resolve_dataset_root(checkpoint, None)
+
+
+def test_action_statistics_reports_per_dim_bounds():
+    stats = infer.action_statistics([[0.0] * 7, [1.0] * 7, [2.0] * 7])
+    assert stats["steps"] == 3
+    assert stats["min"] == [0.0] * 7
+    assert stats["max"] == [2.0] * 7
+    assert stats["mean"] == [1.0] * 7
+    assert stats["std"] == [pytest.approx(0.8165, abs=1e-4)] * 7
+    assert stats["outside_q01_q99"] is None
+
+
+def test_action_statistics_counts_outside_band():
+    band = {"q01": [0.5] * 7, "q99": [1.5] * 7}
+    stats = infer.action_statistics([[0.0] * 7, [1.0] * 7, [2.0] * 7], band)
+    assert stats["outside_q01_q99"] == [2] * 7

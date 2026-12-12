@@ -215,6 +215,27 @@ def limit_step(
     return limited, hits
 
 
+def action_statistics(rows, band: dict | None = None) -> dict:
+    """逐维统计动作；给了 band（数据集 action 的 q01/q99）就额外数越界步数。"""
+    array = np.asarray(rows, dtype=np.float64)
+    if array.ndim != 2 or array.shape[1] != 7:
+        raise RuntimeError(f"动作统计需要 (steps, 7)，收到 {array.shape}")
+    result = {
+        "steps": int(array.shape[0]),
+        "min": [round(float(value), 4) for value in array.min(axis=0)],
+        "max": [round(float(value), 4) for value in array.max(axis=0)],
+        "mean": [round(float(value), 4) for value in array.mean(axis=0)],
+        "std": [round(float(value), 4) for value in array.std(axis=0)],
+        "outside_q01_q99": None,
+    }
+    if band is not None:
+        low = np.asarray(band["q01"], dtype=np.float64)
+        high = np.asarray(band["q99"], dtype=np.float64)
+        outside = ((array < low) | (array > high)).sum(axis=0)
+        result["outside_q01_q99"] = [int(value) for value in outside]
+    return result
+
+
 # ── 动作流的三组填法 ──────────────────────────────────────────────────────
 
 
@@ -573,6 +594,7 @@ class Session:
     grabbers: dict
     jsonl: object
     run_dir: Path
+    band: dict | None = None
 
 
 def ask_label(args):
@@ -628,6 +650,8 @@ def run_episode(session: Session, episode: int, base_command: list[float] | None
     late_steps = 0
     refill_steps = 0
     predict_times = []
+    action_rows = []
+    cmd_rows = []
     steps = 0
     stop_reason = "done"
     started_wall = time.monotonic()
@@ -698,6 +722,8 @@ def run_episode(session: Session, episode: int, base_command: list[float] | None
                 stop_reason = "clip_streak"
                 break
 
+            action_rows.append([float(value) for value in action])
+            cmd_rows.append([float(value) for value in command])
             last_command = command
             gripper_moved = False
             if args.execute:
@@ -808,6 +834,8 @@ def run_episode(session: Session, episode: int, base_command: list[float] | None
             "step_steps": clip_step_steps,
             "max_streak": max_streak,
         },
+        "action": action_statistics(action_rows, session.band) if action_rows else None,
+        "cmd": action_statistics(cmd_rows, session.band) if cmd_rows else None,
         "stop_reason": stop_reason,
         "success": ask_label(args),
     }
@@ -925,7 +953,14 @@ def run(args) -> int:
     problems = check_contract(checkpoint)
     if problems:
         raise ConfigError("checkpoint 契约不符：\n  - " + "\n  - ".join(problems))
-    limits, dataset_root, _stats = resolve_limits(checkpoint, args.dataset)
+    limits, dataset_root, stats = resolve_limits(checkpoint, args.dataset)
+    action_stats = stats.get("action") or {}
+    band = None
+    if isinstance(action_stats.get("q01"), list) and isinstance(action_stats.get("q99"), list):
+        band = {
+            "q01": [float(value) for value in action_stats["q01"]],
+            "q99": [float(value) for value in action_stats["q99"]],
+        }
     mode = "rollout" if args.execute else "shadow"
 
     if args.plan:
@@ -970,6 +1005,7 @@ def run(args) -> int:
         "chunk_size": int(policy.config.chunk_size),
         "n_action_steps": int(policy.config.n_action_steps),
         "action_stream": "command" if args.execute else args.action_stream,
+        "dataset_action_band": band,
         "limits": [
             {"name": name, "low": low, "high": high}
             for name, (low, high) in zip(ARM_NAMES, limits, strict=True)
@@ -1012,6 +1048,7 @@ def run(args) -> int:
                     grabbers=grabbers,
                     jsonl=jsonl,
                     run_dir=run_dir,
+                    band=band,
                 ),
                 episode,
                 base_command,
