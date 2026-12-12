@@ -20,6 +20,7 @@ _LAYERS = {
     "test_piper_collect.py": "实现层：vendored 采集器或 CLI 被改坏",
     "test_sampling_timing.py": "时序层：采样/预览/reset 时序补丁被破坏",
     "test_07_config_reader.py": "配置层：config_reader 与 configs schema 脱节",
+    "test_08_merge_meta.py": "合并层：episode 偏移或 piper_* 注解重建被改坏",
 }
 
 _TRACE_ENABLED = os.environ.get("PIPER_TEST_TRACE", "1") not in {"", "0", "false", "False"}

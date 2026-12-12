@@ -15,6 +15,7 @@
 | [run-record](run-record.md) | 采集数据 | 01/03 正式采集 |
 | [check-dataset](check-dataset.md) | 数据集校验 | 01/04 校验与归档 |
 | [run-promote](run-promote.md) | 数据集归档 | 01/04 校验与归档 |
+| [run-merge](run-merge.md) | 多数据集合并 | 01/04 校验与归档 |
 | [run-train-smoke](run-train-smoke.md) | 训练烟测 | 02/01 训练烟测 |
 | [run-train-act](run-train-act.md) | 正式训练（ACT） | 02/02 正式训练 |
 | [tools-sync-upstream](tools-sync-upstream.md) | 同步 vendored 上游 | 维护 |

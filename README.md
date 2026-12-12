@@ -19,6 +19,7 @@ Piper 主从机械臂 × [LeRobot](https://github.com/huggingface/lerobot) 的�
 | --- | --- | --- |
 | 只读数据采集（主臂目标 + 从臂反馈 + 双相机） | ✅ 可用 | [`scripts/run/record.sh`](scripts/run/record.sh) |
 | 数据集完整性校验 | ✅ 可用 | [`scripts/check/dataset.sh`](scripts/check/dataset.sh) |
+| 多数据集合并（重建 `piper_*` 注解） | ✅ 可用 | [`scripts/run/merge.sh`](scripts/run/merge.sh) |
 | 无硬件环境自检 / CI | ✅ 可用 | [`scripts/check/env.sh`](scripts/check/env.sh) |
 | 训练链路验证（ACT smoke） | 🧪 冒烟 | [`scripts/run/train_smoke.sh`](scripts/run/train_smoke.sh) |
 | 实机推理 / 回放（边测） | ⏳ 规划中 | 见 [03_模型推理](docs/03_模型推理/README.md) |
