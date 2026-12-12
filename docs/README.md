@@ -49,6 +49,8 @@ scripts/run/promote.sh <root> --expect-episodes 3   # 01/04 校验 + 归档
 | `tests/test_05_verify_contract.py` | 3 | 01/04 校验与归档 |
 | `tests/test_07_config_reader.py` | 4 | 公共库：`configs/` 读取 |
 | `tests/test_08_merge_meta.py` | 5 | 01/04 校验与归档（合并元数据） |
+| `tests/test_09_train_config.py` | 7 | 02/02 正式训练（holdout 与训练集推导） |
+| `tests/test_10_eval_config.py` | 11 | 02/03 离线评估（配置与冲突校验） |
 
 ## 事实唯一出处
 

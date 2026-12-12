@@ -108,7 +108,7 @@ scripts/run/merge.sh --out "$PIPER_DATA_DIR/PickCubeFromCenter" \
   `.<名称>.partial-*` 也可删；
 - 复验退出码 2 → 数据集保留在目标目录，按 [check-dataset](check-dataset.md) 的 `issues` 查，
   不要拿去训练；
-- **训练前必须重选 `val_episodes`**：合并后索引全局重排，原训练配置里的索引指向的可能是另一批数据。
+- **训练前必须重选 `holdout_episodes`**：合并后索引全局重排，原训练配置里的索引指向的可能是另一批数据。
 
 ## 所属步骤
 

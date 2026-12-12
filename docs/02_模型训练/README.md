@@ -11,7 +11,7 @@
 |---|---|---|---|
 | 1 | [01_训练烟测](01_训练烟测.md) | 已验证（CPU 20 步） | `scripts/run/train_smoke.sh` 退出 0、loss 有限 |
 | 2 | [02_正式训练](02_正式训练.md) | 待实测 | `run/train_act.sh` 退出 0，产出 manifest |
-| 3 | [03_离线评估](03_离线评估.md) | 规划中 | 待定 |
+| 3 | [03_离线评估](03_离线评估.md) | v1 已实现 | `run/eval_offline.sh` 退出 0，`norm_roundtrip_max` ≤ 1e-5 |
 
 ## 阶段出口判据
 

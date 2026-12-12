@@ -18,6 +18,7 @@
 | [run-merge](run-merge.md) | 多数据集合并 | 01/04 校验与归档 |
 | [run-train-smoke](run-train-smoke.md) | 训练烟测 | 02/01 训练烟测 |
 | [run-train-act](run-train-act.md) | 正式训练（ACT） | 02/02 正式训练 |
+| [run-eval-offline](run-eval-offline.md) | 离线评估（留出集误差） | 02/03 离线评估 |
 | [tools-sync-upstream](tools-sync-upstream.md) | 同步 vendored 上游 | 维护 |
 | [lib](lib.md) | 公共库、`PIPER_*` 配置、`configs/` 读取 | 全部 |
 

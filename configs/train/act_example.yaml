@@ -10,6 +10,8 @@
 # 本文件是模板，train_act.sh 会拒绝直接拿它训练；具体配置放在 configs/train/*.yaml（入库，便于追溯）。
 
 _run:
+  # train：只训练；train+eval：训练成功后自动跑同名评估配置（configs/eval/<同名>.yaml）
+  mode: train
   # 训练数据集的归档根（run/promote.sh 的输出，必须绝对路径）
   dataset_root: /path/to/piper_act_datasets/PickCubeFromCenter/<batch>
   # 输出目录后缀：<output_parent>/<YYYYMMDD_HHMM>_<task_name>；只允许字母、数字、_ . -
@@ -21,9 +23,10 @@ _run:
   steps: 2400
   # 批大小；显存不够直接改这里
   batch_size: 8
-  # 验证集 episode 索引（0-based，见 meta/piper_episodes.jsonl）；
-  # 留空 [] 表示不切分、全部用于训练
-  val_episodes: []
+  # 留出集 episode 索引（0-based，见 meta/piper_episodes.jsonl）；训练集是它的补集，
+  # 由 train_config.py 生成进 dataset.episodes，不要手写训练集。
+  # 留空 [] 表示不留出、全部用于训练
+  holdout_episodes: []
 
 # ── lerobot TrainPipelineConfig ─────────────────────────────────────────────
 policy:
