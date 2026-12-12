@@ -212,6 +212,7 @@ def goto(arm, args) -> int:
 
     # 一次下发，交给固件插值。逐帧喂中间目标时，固件对每个目标都做一次加速→减速到 0，
     # 1° 在 10% 速度下 55 ms 就走完，剩下的时间停着等下一帧，表现为 10 Hz 顿挫。
+    motion_start = time.monotonic()
     send_pose(arm, target_deg, None, args.speed)
 
     timeout = time.monotonic() + max(20.0, distance * 0.5) + 10.0
@@ -240,9 +241,13 @@ def goto(arm, args) -> int:
         return 130
 
     actual_deg, actual_grip = read_pose(arm)
-    print(f"[到达] {format_pose(actual_deg, actual_grip)}")
+    elapsed = time.monotonic() - motion_start
+    print(f"[到达] {format_pose(actual_deg, actual_grip)}  用时 {elapsed:.1f} s")
     worst = max(abs(a - t) for a, t in zip(actual_deg, target_deg, strict=True))
-    print(f"[PASS] 与目标相差 {worst:.1f}°")
+    if elapsed > 0 and distance > 0:
+        print(f"[PASS] 与目标相差 {worst:.1f}°；平均 {distance / elapsed:.1f}°/s")
+    else:
+        print(f"[PASS] 与目标相差 {worst:.1f}°")
     return 0
 
 
