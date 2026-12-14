@@ -1,48 +1,23 @@
-# check/dataset.sh
+# `piper-suite check dataset`（`scripts/check/dataset.sh`）
 
-数据集校验。脚本：[scripts/check/dataset.sh](../../scripts/check/dataset.sh)
-
-## 用途
-
-先跑 schema 与校验契约用例，再调用 `piper-check` 检查 episode/frame 数、必需字段、NaN、
-CAN 频率、消息/相机年龄、goal 标注数量。只读，不修改数据集。
+校验标准 3 路数据集完整性、特征维度、NaN 与强制存在的采集注解。
 
 ## 用法
 
 ```bash
-scripts/check/dataset.sh <数据集根>
-scripts/check/dataset.sh <数据集根> --expect-episodes 3
+piper-suite check dataset <root> [--expect-episodes N]
+scripts/check/dataset.sh <root> [--expect-episodes N]
 ```
 
-## 选项
+## 校验内容
 
-| 选项 | 说明 |
-|---|---|
-| `<数据集根>` | 必填；`run/record.sh` 结束时打印的 root；相对路径按仓库根解析 |
-| `--expect-episodes <N>` | 要求实际 episode 数严格等于 N |
-| `-h, --help` | 显示帮助并退出 |
+- `meta/info.json` 与 `data/**/*.parquet` 存在且 `episode_index` 连续；
+- `observation.state` / `action` 为 7 维且无 `NaN`；
+- 视频文件与 `meta/info.json` 一致；
+- `meta/piper_episodes.jsonl` 与 `meta/piper_collection.json` 必须存在且集数匹配；
+- 若存在 `meta/piper_quality.json`，核对状态/帧率质检门槛。
 
 ## 退出码
 
-| 码 | 含义 |
-|---|---|
-| 0 | 校验通过，无 issues |
-| 2 | 校验完成但发现问题（JSON 的 `issues` 非空） |
-| 1 | 参数/路径/依赖问题（调用 `piper-check` 前拒绝） |
-
-## 示例
-
-```bash
-scripts/check/dataset.sh captures/20261210_1530_pickcube
-scripts/check/dataset.sh captures/20261210_1530_pickcube --expect-episodes 3
-```
-
-## 失败处理
-
-- `数据集根不存在` → 用 `ls -1 "$PIPER_CAPTURES_DIR"` 找到实际目录；
-- 退出码 2 → 按 JSON `issues` 修复或重采，不要直接用于训练；
-- 用例失败 → schema 或校验契约被改坏，先修代码再验数据。
-
-## 所属步骤
-
-[01_数据采集/04_校验与归档](../01_数据采集/04_校验与归档.md)
+- `0`：无任何问题
+- `3`：发现校验问题（`issues` 非空）或集数不符
