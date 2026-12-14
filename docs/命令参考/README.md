@@ -4,6 +4,7 @@
 
 | 子命令 / 兼容脚本 | 说明 | 所属步骤 |
 |---|---|---|
+| [setup](setup.md) | 一键安装系统工具链、`.venv` 依赖与配置模板 | 00/01 软件环境 |
 | [activate](activate.md) | 进入项目环境（必须 `source`） | 00/01 软件环境 |
 | `piper-suite check env`（[check-env](check-env.md)） | 软件环境、依赖隔离与系统工具链自检 | 00/01 软件环境 |
 | [check-devices](check-devices.md) | 硬件设备节点检查 | 00/02 组装与上电 |

@@ -26,6 +26,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 @pytest.mark.parametrize(
     "script_rel",
     [
+        "scripts/setup.sh",
         "scripts/check/env.sh",
         "scripts/check/config.sh",
         "scripts/check/can.sh",
@@ -156,3 +157,27 @@ def test_validate_dataset_detects_nan_values(tmp_path: Path) -> None:
     assert not report.ok
     assert any("NaN" in issue for issue in report.issues)
     assert isinstance(ValidationError("x"), Exception)
+
+
+def test_setup_sh_dry_run_and_flag_validation() -> None:
+    """setup.sh --dry-run must plan uv sync and reject conflicting backend flags."""
+    setup_sh = REPO_ROOT / "scripts" / "setup.sh"
+    dry = subprocess.run(
+        ["bash", str(setup_sh), "--dry-run", "--cpu", "--preview", "--no-apt"],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert dry.returncode == 0, dry.stderr
+    assert "sync --extra cpu --extra preview" in dry.stdout
+    assert "check env" in dry.stdout
+
+    conflict = subprocess.run(
+        ["bash", str(setup_sh), "--cpu", "--cuda"],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert conflict.returncode != 0

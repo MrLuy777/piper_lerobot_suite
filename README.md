@@ -25,6 +25,15 @@ AgileX Piper（7-DoF：6 关节 + 夹爪）× [LeRobot](https://github.com/huggi
 
 ## 快速开始
 
+一键安装（按需安装 `iproute2` / `can-utils` / `v4l-utils` / `ffmpeg`、同步 Python 3.11 `.venv` 并自检）：
+
+```bash
+bash scripts/setup.sh        # 可选：--cpu / --preview / --no-apt / --dry-run
+source scripts/activate.sh   # 进入当前 shell 环境
+```
+
+或分步执行：
+
 ```bash
 source scripts/activate.sh   # 清空 PYTHONPATH、隔离外部 venv 并前置 .venv/bin
 uv sync --extra cuda         # 或无卡 / CI 环境使用：uv sync --extra cpu
