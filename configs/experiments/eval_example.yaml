@@ -1,0 +1,10 @@
+# 离线评估实验配置模板（无本机私人路径）
+
+mode: eval
+run: /path/to/runs/YYYYMMDD_HHMM_pickcube_demo
+checkpoint: latest
+dataset_root: /path/to/datasets/pickcube_demo
+episodes: [0]
+train_episodes: []
+allow_train_episodes: false
+output_parent: /path/to/captures

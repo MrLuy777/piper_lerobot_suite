@@ -1,0 +1,36 @@
+# 训练实验配置模板（无本机私人路径）
+# 运行时可通过 CLI 参数覆盖 dataset_root / output_parent，或复制为 *.local.yaml（已 gitignore）
+
+experiment:
+  mode: train
+  task_name: pickcube_demo
+  dataset_root: /path/to/datasets/pickcube_demo
+  output_parent: /path/to/runs
+  steps: 2400
+  batch_size: 8
+  # auto: 按设备能力自动选择（支持 CUDA bf16/fp16 时启用，CPU 回退 fp32）
+  precision: auto
+  holdout_episodes: []
+  holdout_layout_ids: []
+  holdout_goal_regions: []
+
+policy:
+  type: act
+  device: cuda
+  push_to_hub: false
+  chunk_size: 50
+  n_action_steps: 5
+  optimizer_lr: 1.0e-5
+  optimizer_weight_decay: 1.0e-4
+  kl_weight: 10.0
+
+dataset:
+  use_imagenet_stats: false
+
+num_workers: 4
+eval_freq: 0
+log_freq: 50
+save_freq: 400
+
+wandb:
+  enable: false

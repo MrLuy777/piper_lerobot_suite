@@ -20,6 +20,9 @@ ext/*
 *.safetensors
 *.log
 
-# 本机硬件配置：示例入库，真实配置不入库
+# 本机硬件配置与本地实验配置：示例入库，真实配置不入库
 configs/local.env
 configs/cameras.toml
+configs/machine.toml
+configs/**/*.local.yaml
+configs/*.local.yaml
