@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 from lerobot.datasets.lerobot_dataset import LeRobotDataset
 
+from piper_suite.config.machine import CameraConfig, MachineConfig
 from piper_suite.data.collect import (
     EpisodeWriter,
     SampleSynchronizer,
@@ -16,6 +17,8 @@ from piper_suite.data.collect import (
     capture_frames,
     probe_snapshot,
     promote_dataset,
+    record_session,
+    run_probe,
     write_collection_spec,
 )
 from piper_suite.data.merge import merge_datasets
@@ -221,3 +224,119 @@ def test_merge_and_stratified_split_and_promote(tmp_path: Path) -> None:
 
     with pytest.raises(ValidationError, match="未匹配"):
         compute_split(merged_root, holdout_layout_ids=["layout-Z"])
+
+
+class _FakeConn:
+    def __init__(self, can_interface: str) -> None:
+        self.can_interface = can_interface
+        self.connected = False
+        self.t = 1_700_000_000.0
+
+    def connect(self) -> None:
+        self.connected = True
+
+    def disconnect(self) -> None:
+        self.connected = False
+
+    def wait_fresh(self, **_kwargs) -> RawArmFrame:
+        return _sample_arm(self.t)
+
+    def read_frame(self) -> RawArmFrame:
+        return _sample_arm(self.t)
+
+
+class _FakeCamera:
+    def __init__(self, conn: _FakeConn, *, skew: float = 0.0) -> None:
+        self.conn = conn
+        self.skew = skew
+        self.closed = False
+
+    def read(self) -> CameraFrame:
+        return CameraFrame(
+            image=np.full((64, 64, 3), 100, dtype=np.uint8),
+            timestamp=self.conn.t - 0.01 - self.skew,
+        )
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def _fake_machine(tmp_path: Path) -> MachineConfig:
+    return MachineConfig(
+        can_interface="can0",
+        external_camera=CameraConfig(path="/dev/video0", width=64, height=64, fps=10),
+        wrist_camera=CameraConfig(path="/dev/video2", width=64, height=64, fps=10),
+        captures_dir=tmp_path / "captures",
+        data_dir=tmp_path / "data",
+    )
+
+
+def test_run_probe_and_record_session_offline_with_injected_hooks(tmp_path: Path) -> None:
+    machine = _fake_machine(tmp_path)
+    conn = _FakeConn("can0")
+    tick = {"now": 0.0}
+
+    def mono() -> float:
+        return tick["now"]
+
+    def sleep(dt: float) -> None:
+        tick["now"] += dt
+        conn.t += dt
+
+    probe_report = run_probe(
+        machine,
+        duration_s=0.25,
+        fps=10,
+        connection_factory=lambda _can: conn,
+        camera_factory=lambda cfg: _FakeCamera(conn, skew=0.0 if "0" in cfg.path else 0.005),
+        clock=lambda: conn.t,
+        mono=mono,
+        sleep=sleep,
+    )
+    assert probe_report["valid"] is True
+    assert probe_report["valid_snapshots"] == 3
+    assert conn.connected is False
+
+    ds_root = tmp_path / "rec_ds"
+    dry = record_session(
+        machine,
+        root=ds_root,
+        repo_id="local/rec",
+        task="pickcube",
+        layout_id="layout-A",
+        goal_sequence=["left", "right"],
+        fps=10,
+        episode_seconds=0.2,
+        dry_run=True,
+    )
+    assert dry["dry_run"] is True
+    assert not ds_root.exists()
+
+    decisions = iter(["r", "s", "s"])
+    rec_conn = _FakeConn("can0")
+    tick_rec = {"now": 0.0}
+    def _sleep_rec(dt: float) -> None:
+        tick_rec["now"] += dt
+        rec_conn.t += dt
+
+    res = record_session(
+        machine,
+        root=ds_root,
+        repo_id="local/rec",
+        task="pickcube",
+        layout_id="layout-A",
+        goal_sequence=["left", "right"],
+        fps=10,
+        episode_seconds=0.2,
+        connection_factory=lambda _can: rec_conn,
+        camera_factory=lambda cfg: _FakeCamera(rec_conn, skew=0.0 if "0" in cfg.path else 0.005),
+        writer_factory=lambda **kw: EpisodeWriter.create(**{**kw, "use_videos": False}),
+        wait_ready_fn=lambda _ep, _tot, _goal: None,
+        confirm_save_fn=lambda: next(decisions),
+        clock=lambda: rec_conn.t,
+        mono=lambda: tick_rec["now"],
+        sleep=_sleep_rec,
+    )
+    assert res["accepted"] == 2
+    assert res["requested"] == 2
+    assert validate_dataset(ds_root, expect_episodes=2).ok

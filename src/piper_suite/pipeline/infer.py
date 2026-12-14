@@ -123,6 +123,194 @@ def _build_policy_observation(state: np.ndarray, camera_frames: dict[str, Any]) 
     }
 
 
+def _resolve_episode_outcome(
+    ep_idx: int,
+    stop_reason: str,
+    episode_labeler: Callable[[int, str], tuple[bool | None, str | None]] | None,
+    failure_counts: dict[str, int],
+) -> tuple[bool | None, str | None]:
+    success: bool | None = None
+    failure_mode: str | None = AUTO_FAILURE_MAP.get(stop_reason)
+    if episode_labeler is not None:
+        labeled_ok, labeled_mode = episode_labeler(ep_idx, stop_reason)
+        success = labeled_ok
+        if labeled_mode is not None:
+            failure_mode = labeled_mode
+
+    if success is False:
+        if failure_mode is None:
+            failure_mode = "未完成"
+        if failure_mode not in FAILURE_MODES:
+            raise ValidationError(
+                f"未知失败模式 {failure_mode!r}，只接受 {list(FAILURE_MODES)}"
+            )
+        failure_counts[failure_mode] += 1
+    elif success is True:
+        failure_mode = None
+    elif failure_mode is not None:
+        success = False
+        failure_counts[failure_mode] += 1
+    return success, failure_mode
+
+
+def _run_single_episode(
+    *,
+    ep_idx: int,
+    robot: PiperFollower,
+    runner: PolicyRunner,
+    recorder: AsyncVideoAndLogRecorder,
+    out_dir: Path,
+    control_fps: float,
+    total_steps: int | None,
+    max_clip_streak: int,
+    predict_limit_ms: float,
+    record_video: bool,
+    band: dict | None,
+    episode_labeler: Callable[[int, str], tuple[bool | None, str | None]] | None,
+    failure_counts: dict[str, int],
+    mono: Callable[[], float],
+    sleep: Callable[[float], None],
+) -> dict[str, Any]:
+    runner.reset()
+    ep_video = (
+        AsyncVideoAndLogRecorder(
+            video_path=out_dir / f"episode{ep_idx}.mp4",
+            video_fps=control_fps,
+        )
+        if record_video
+        else None
+    )
+
+    period = 1.0 / control_fps
+    window = max(runner.n_action_steps, 1)
+    hit_positions = [0] * window
+    clip_limit_steps = 0
+    clip_step_steps = 0
+    streak = 0
+    max_streak = 0
+    late_steps = 0
+    refill_steps = 0
+    predict_times: list[float] = []
+    action_rows: list[list[float]] = []
+    cmd_rows: list[list[float]] = []
+    steps = 0
+    stop_reason = "done"
+    stop_detail: dict[str, Any] | None = None
+    ep_started_wall = mono()
+    next_tick = ep_started_wall
+
+    try:
+        while True:
+            if total_steps is not None and steps >= total_steps:
+                break
+            delay = next_tick - mono()
+            if delay > 0:
+                sleep(delay)
+            tick_started = time.perf_counter()
+
+            try:
+                bundle = robot.get_observation_bundle()
+            except RuntimeFailure as exc:
+                msg = str(exc)
+                stop_reason = "camera_stale" if "相机" in msg else "stale"
+                stop_detail = {"error": msg}
+                break
+
+            obs = _build_policy_observation(bundle.state, bundle.camera_frames)
+            pred = runner.predict(obs)
+            predict_times.append(pred.latency_ms)
+            if pred.refilled:
+                refill_steps += 1
+            if pred.latency_ms > predict_limit_ms:
+                stop_reason = "predict_timeout"
+                stop_detail = {"predict_ms": round(pred.latency_ms, 2)}
+                break
+
+            cmd_res = robot.send_vector_action(pred.action.tolist(), now_s=bundle.host_time_s)
+            if cmd_res.limit_hits:
+                clip_limit_steps += 1
+            if cmd_res.step_hits:
+                clip_step_steps += 1
+                hit_positions[steps % window] += 1
+                streak += 1
+                max_streak = max(max_streak, streak)
+            else:
+                streak = 0
+
+            if streak > max_clip_streak:
+                stop_reason = "clip_streak"
+                stop_detail = {"streak": streak, "max_clip_streak": max_clip_streak}
+                break
+
+            action_rows.append([float(v) for v in pred.action])
+            cmd_rows.append([float(v) for v in cmd_res.command])
+
+            step_ms = (time.perf_counter() - tick_started) * 1000.0
+            recorder.submit(
+                {
+                    "episode": ep_idx,
+                    "i": steps,
+                    "t": round(bundle.host_time_s, 6),
+                    "ep_s": round(steps / control_fps, 4),
+                    "refill": pred.refilled,
+                    "predict_ms": round(pred.latency_ms, 2),
+                    "step_ms": round(step_ms, 2),
+                    "state_age_s": round(bundle.state_age_s, 5),
+                    "camera_age_s": round(bundle.camera_age_s, 5),
+                    "camera_skew_s": round(bundle.camera_skew_s, 5),
+                    "state": [round(float(v), 4) for v in bundle.state],
+                    "action": [round(float(v), 4) for v in pred.action],
+                    "cmd": [round(float(v), 4) for v in cmd_res.command],
+                    "clip": {"limit": cmd_res.limit_hits, "step": cmd_res.step_hits, "streak": streak},
+                    "sent": cmd_res.sent,
+                    "speed": cmd_res.speed_pct,
+                    "gripper_sent": cmd_res.gripper_sent,
+                }
+            )
+            if ep_video is not None:
+                ep_video.submit(frames=bundle.camera_frames)
+
+            steps += 1
+            next_tick += period
+            now_mono = mono()
+            if next_tick < now_mono:
+                late_steps += int((now_mono - next_tick) / period) + 1
+                next_tick = now_mono + period
+    finally:
+        if ep_video is not None:
+            ep_video.close()
+
+    wall_s = mono() - ep_started_wall
+    success, failure_mode = _resolve_episode_outcome(ep_idx, stop_reason, episode_labeler, failure_counts)
+    return {
+        "episode": ep_idx,
+        "steps": steps,
+        "duration_s": round(steps / control_fps, 2),
+        "wall_s": round(wall_s, 2),
+        "ach_fps": round(steps / wall_s, 2) if wall_s > 0 else 0.0,
+        "late_steps": late_steps,
+        "refill_steps": refill_steps,
+        "predict_ms": {
+            "p50": round(float(np.percentile(predict_times, 50)), 2) if predict_times else None,
+            "p95": round(float(np.percentile(predict_times, 95)), 2) if predict_times else None,
+            "max": round(float(max(predict_times)), 2) if predict_times else None,
+        },
+        "clip": {
+            "limit_steps": clip_limit_steps,
+            "step_steps": clip_step_steps,
+            "max_streak": max_streak,
+            "hit_positions": hit_positions,
+        },
+        "action": action_statistics(action_rows, band) if action_rows else None,
+        "first_chunk": action_statistics(action_rows[:window], band) if action_rows else None,
+        "cmd": action_statistics(cmd_rows, band) if cmd_rows else None,
+        "stop_reason": stop_reason,
+        "stop_detail": stop_detail,
+        "success": success,
+        "failure_mode": failure_mode,
+    }
+
+
 def run_inference(
     robot: PiperFollower,
     checkpoint: Path | str,
@@ -166,10 +354,7 @@ def run_inference(
         device=device,
         n_action_steps=n_action_steps,
     )
-    expected_cams = {
-        name: (cfg.height, cfg.width)
-        for name, cfg in robot.config.cameras.items()
-    }
+    expected_cams = {name: (cfg.height, cfg.width) for name, cfg in robot.config.cameras.items()}
     contract_problems = runner.validate_contract(expected_cams)
     if contract_problems:
         raise ValidationError("checkpoint 输入契约不符：\n  - " + "\n  - ".join(contract_problems))
@@ -201,179 +386,35 @@ def run_inference(
 
     out_dir = run_dir or _make_infer_dir(Path(captures_dir), robot.config.execute, ckpt_path)
     out_dir.mkdir(parents=True, exist_ok=True)
-    jsonl_path = out_dir / "infer.jsonl"
-
     started_connected = robot.is_connected
     if not started_connected:
         robot.connect()
 
     episode_results: list[dict[str, Any]] = []
     failure_counts: dict[str, int] = dict.fromkeys(FAILURE_MODES, 0)
-    period = 1.0 / control_fps
     total_steps = round(seconds * control_fps) if seconds > 0 else None
-    window = max(runner.n_action_steps, 1)
 
-    recorder = AsyncVideoAndLogRecorder(jsonl_path=jsonl_path)
+    recorder = AsyncVideoAndLogRecorder(jsonl_path=out_dir / "infer.jsonl")
     try:
         for ep_idx in range(episodes):
-            runner.reset()
-            ep_video = (
-                AsyncVideoAndLogRecorder(
-                    video_path=out_dir / f"episode{ep_idx}.mp4",
-                    video_fps=control_fps,
-                )
-                if record_video
-                else None
-            )
-
-            hit_positions = [0] * window
-            clip_limit_steps = 0
-            clip_step_steps = 0
-            streak = 0
-            max_streak = 0
-            late_steps = 0
-            refill_steps = 0
-            predict_times: list[float] = []
-            action_rows: list[list[float]] = []
-            cmd_rows: list[list[float]] = []
-            steps = 0
-            stop_reason = "done"
-            stop_detail: dict[str, Any] | None = None
-            ep_started_wall = mono()
-            next_tick = ep_started_wall
-
-            try:
-                while True:
-                    if total_steps is not None and steps >= total_steps:
-                        break
-                    delay = next_tick - mono()
-                    if delay > 0:
-                        sleep(delay)
-                    tick_started = time.perf_counter()
-
-                    try:
-                        bundle = robot.get_observation_bundle()
-                    except RuntimeFailure as exc:
-                        msg = str(exc)
-                        stop_reason = "camera_stale" if "相机" in msg else "stale"
-                        stop_detail = {"error": msg}
-                        break
-
-                    obs = _build_policy_observation(bundle.state, bundle.camera_frames)
-                    pred = runner.predict(obs)
-                    predict_times.append(pred.latency_ms)
-                    if pred.refilled:
-                        refill_steps += 1
-                    if pred.latency_ms > predict_limit_ms:
-                        stop_reason = "predict_timeout"
-                        stop_detail = {"predict_ms": round(pred.latency_ms, 2)}
-                        break
-
-                    cmd_res = robot.send_vector_action(pred.action.tolist(), now_s=bundle.host_time_s)
-                    if cmd_res.limit_hits:
-                        clip_limit_steps += 1
-                    if cmd_res.step_hits:
-                        clip_step_steps += 1
-                        hit_positions[steps % window] += 1
-                        streak += 1
-                        max_streak = max(max_streak, streak)
-                    else:
-                        streak = 0
-
-                    if streak > max_clip_streak:
-                        stop_reason = "clip_streak"
-                        stop_detail = {"streak": streak, "max_clip_streak": max_clip_streak}
-                        break
-
-                    action_rows.append([float(v) for v in pred.action])
-                    cmd_rows.append([float(v) for v in cmd_res.command])
-
-                    step_ms = (time.perf_counter() - tick_started) * 1000.0
-                    row = {
-                        "episode": ep_idx,
-                        "i": steps,
-                        "t": round(bundle.host_time_s, 6),
-                        "ep_s": round(steps / control_fps, 4),
-                        "refill": pred.refilled,
-                        "predict_ms": round(pred.latency_ms, 2),
-                        "step_ms": round(step_ms, 2),
-                        "state_age_s": round(bundle.state_age_s, 5),
-                        "camera_age_s": round(bundle.camera_age_s, 5),
-                        "camera_skew_s": round(bundle.camera_skew_s, 5),
-                        "state": [round(float(v), 4) for v in bundle.state],
-                        "action": [round(float(v), 4) for v in pred.action],
-                        "cmd": [round(float(v), 4) for v in cmd_res.command],
-                        "clip": {"limit": cmd_res.limit_hits, "step": cmd_res.step_hits, "streak": streak},
-                        "sent": cmd_res.sent,
-                        "speed": cmd_res.speed_pct,
-                        "gripper_sent": cmd_res.gripper_sent,
-                    }
-                    recorder.submit(row)
-                    if ep_video is not None:
-                        ep_video.submit(frames=bundle.camera_frames)
-
-                    steps += 1
-                    next_tick += period
-                    now_mono = mono()
-                    if next_tick < now_mono:
-                        late_steps += int((now_mono - next_tick) / period) + 1
-                        next_tick = now_mono + period
-            finally:
-                if ep_video is not None:
-                    ep_video.close()
-
-            wall_s = mono() - ep_started_wall
-            success: bool | None = None
-            failure_mode: str | None = AUTO_FAILURE_MAP.get(stop_reason)
-            if episode_labeler is not None:
-                labeled_ok, labeled_mode = episode_labeler(ep_idx, stop_reason)
-                success = labeled_ok
-                if labeled_mode is not None:
-                    failure_mode = labeled_mode
-
-            if success is False:
-                if failure_mode is None:
-                    failure_mode = "未完成"
-                if failure_mode not in FAILURE_MODES:
-                    raise ValidationError(
-                        f"未知失败模式 {failure_mode!r}，只接受 {list(FAILURE_MODES)}"
-                    )
-                failure_counts[failure_mode] += 1
-            elif success is True:
-                failure_mode = None
-            elif failure_mode is not None:
-                # Auto-detected hardware/safety failure even if not manually labeled
-                success = False
-                failure_counts[failure_mode] += 1
-
             episode_results.append(
-                {
-                    "episode": ep_idx,
-                    "steps": steps,
-                    "duration_s": round(steps / control_fps, 2),
-                    "wall_s": round(wall_s, 2),
-                    "ach_fps": round(steps / wall_s, 2) if wall_s > 0 else 0.0,
-                    "late_steps": late_steps,
-                    "refill_steps": refill_steps,
-                    "predict_ms": {
-                        "p50": round(float(np.percentile(predict_times, 50)), 2) if predict_times else None,
-                        "p95": round(float(np.percentile(predict_times, 95)), 2) if predict_times else None,
-                        "max": round(float(max(predict_times)), 2) if predict_times else None,
-                    },
-                    "clip": {
-                        "limit_steps": clip_limit_steps,
-                        "step_steps": clip_step_steps,
-                        "max_streak": max_streak,
-                        "hit_positions": hit_positions,
-                    },
-                    "action": action_statistics(action_rows, band) if action_rows else None,
-                    "first_chunk": action_statistics(action_rows[:window], band) if action_rows else None,
-                    "cmd": action_statistics(cmd_rows, band) if cmd_rows else None,
-                    "stop_reason": stop_reason,
-                    "stop_detail": stop_detail,
-                    "success": success,
-                    "failure_mode": failure_mode,
-                }
+                _run_single_episode(
+                    ep_idx=ep_idx,
+                    robot=robot,
+                    runner=runner,
+                    recorder=recorder,
+                    out_dir=out_dir,
+                    control_fps=control_fps,
+                    total_steps=total_steps,
+                    max_clip_streak=max_clip_streak,
+                    predict_limit_ms=predict_limit_ms,
+                    record_video=record_video,
+                    band=band,
+                    episode_labeler=episode_labeler,
+                    failure_counts=failure_counts,
+                    mono=mono,
+                    sleep=sleep,
+                )
             )
     finally:
         recorder.close()

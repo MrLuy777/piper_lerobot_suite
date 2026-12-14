@@ -14,6 +14,7 @@ from piper_suite.cli.pipeline_cmd import (
     handle_infer,
     handle_replay,
     handle_train,
+    handle_train_smoke,
     register_pipeline_parsers,
 )
 from piper_suite.cli.pose_cmd import handle_pose, register_pose_parser
@@ -50,6 +51,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return handle_data(args)
         if args.command == "train":
             return handle_train(args)
+        if args.command == "train-smoke":
+            return handle_train_smoke(args)
         if args.command == "eval-offline":
             return handle_eval_offline(args)
         if args.command == "replay":

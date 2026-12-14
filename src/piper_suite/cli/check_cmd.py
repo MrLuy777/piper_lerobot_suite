@@ -3,20 +3,15 @@
 from __future__ import annotations
 
 import argparse
-import concurrent.futures
 import importlib.metadata
 import importlib.util
 import json
 import os
-import shutil
 import sys
-import time
 from pathlib import Path
 
 from piper_suite.cli.common import add_machine_options, resolve_machine_config
 from piper_suite.errors import EXIT_OK, EXIT_RUNTIME, EXIT_VALIDATION, RuntimeFailure
-
-REQUIRED_SYSTEM_TOOLS: tuple[str, ...] = ("ip", "candump", "v4l2-ctl", "ffmpeg")
 
 
 def _print_report(report) -> int:
@@ -70,13 +65,14 @@ def _run_check_env(strict_tools: bool) -> int:
         )
     )
 
-    for tool in REQUIRED_SYSTEM_TOOLS:
-        located = shutil.which(tool)
+    from piper_suite.hardware.check import check_system_tools
+
+    for item in check_system_tools().items:
         if strict_tools:
-            results.append((f"tool:{tool}", bool(located), located or f"未找到 {tool}"))
+            results.append((item.name, item.ok, item.detail))
         else:
-            tag = "PASS" if located else "WARN"
-            print(f"[{tag}] tool:{tool}：{located or f'未找到 {tool}'}")
+            tag = "PASS" if item.ok else "WARN"
+            print(f"[{tag}] {item.name}：{item.detail}")
 
     passed = True
     for name, ok, detail in results:
@@ -89,9 +85,7 @@ def _run_check_env(strict_tools: bool) -> int:
 
 
 def _run_check_probe(args: argparse.Namespace) -> int:
-    from piper_suite.data.collect import probe_snapshot
-    from piper_suite.hardware.camera import OpenCVCamera
-    from piper_suite.hardware.can import PiperConnection
+    from piper_suite.data.collect import run_probe
 
     machine = resolve_machine_config(
         args.machine,
@@ -102,32 +96,9 @@ def _run_check_probe(args: argparse.Namespace) -> int:
         height_override=args.height,
         camera_fps_override=args.camera_fps,
     )
-    conn = PiperConnection(machine.can_interface)
-    cameras: dict[str, OpenCVCamera] = {}
-    last_report: dict | None = None
-    valid_snapshots = 0
-    try:
-        cameras["external"] = OpenCVCamera.from_config(machine.external_camera)
-        cameras["wrist"] = OpenCVCamera.from_config(machine.wrist_camera)
-        conn.connect()
-        deadline = time.monotonic() + args.duration
-        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-            while time.monotonic() < deadline:
-                futs = {name: pool.submit(cam.read) for name, cam in cameras.items()}
-                arm = conn.read_frame()
-                frames = {name: fut.result() for name, fut in futs.items()}
-                last_report = probe_snapshot(arm, frames, time.time())
-                valid_snapshots += int(last_report["valid"])
-                time.sleep(1.0 / max(args.fps, 1))
-    finally:
-        for cam in cameras.values():
-            cam.close()
-        conn.disconnect()
-
-    report = last_report or {"valid": False, "error": "probe duration produced no samples"}
-    report["valid_snapshots"] = valid_snapshots
+    report = run_probe(machine, duration_s=args.duration, fps=args.fps)
     print(json.dumps(report, ensure_ascii=False, indent=2))
-    return EXIT_OK if valid_snapshots > 0 else EXIT_VALIDATION
+    return EXIT_OK if report.get("valid_snapshots", 0) > 0 else EXIT_VALIDATION
 
 
 def register_check_parser(subparsers: argparse._SubParsersAction) -> None:

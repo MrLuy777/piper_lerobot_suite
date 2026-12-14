@@ -3,15 +3,13 @@
 from __future__ import annotations
 
 import argparse
-import concurrent.futures
 import json
 import time
 from pathlib import Path
 
 from piper_suite.cli.common import add_machine_options, resolve_machine_config
 from piper_suite.errors import EXIT_OK, EXIT_VALIDATION, ValidationError
-
-VALID_GOAL_REGIONS = frozenset({"left", "center", "right"})
+from piper_suite.specs import VALID_GOAL_REGIONS
 
 
 def _parse_goals(args: argparse.Namespace, episodes: int) -> list[str]:
@@ -30,15 +28,7 @@ def _parse_goals(args: argparse.Namespace, episodes: int) -> list[str]:
 
 
 def _run_data_record(args: argparse.Namespace) -> int:
-    from piper_suite.data.collect import (
-        EpisodeWriter,
-        SampleSynchronizer,
-        append_episode_annotation,
-        capture_frames,
-        write_collection_spec,
-    )
-    from piper_suite.hardware.camera import CameraPreview, OpenCVCamera
-    from piper_suite.hardware.can import PiperConnection
+    from piper_suite.data.collect import record_session
 
     machine = resolve_machine_config(
         args.machine,
@@ -63,110 +53,25 @@ def _run_data_record(args: argparse.Namespace) -> int:
     )
     repo_id = args.repo_id or f"local/{args.task}_{stamp}"
 
-    plan = {
-        "can": machine.can_interface,
-        "root": str(root),
-        "repo_id": repo_id,
-        "episodes": episodes,
-        "goal_sequence": goals,
-        "task": args.task,
-        "layout_id": args.layout_id,
-        "episode_seconds": episode_seconds,
-        "fps": fps,
-        "external_camera": {
-            "path": machine.external_camera.path,
-            "width": machine.external_camera.width,
-            "height": machine.external_camera.height,
-            "fps": machine.external_camera.fps,
-            "fourcc": machine.external_camera.fourcc,
-        },
-        "wrist_camera": {
-            "path": machine.wrist_camera.path,
-            "width": machine.wrist_camera.width,
-            "height": machine.wrist_camera.height,
-            "fps": machine.wrist_camera.fps,
-            "fourcc": machine.wrist_camera.fourcc,
-        },
-        "read_only_can": True,
-    }
-    if args.dry_run:
+    result = record_session(
+        machine,
+        root=root,
+        repo_id=repo_id,
+        task=args.task,
+        layout_id=args.layout_id,
+        goal_sequence=goals,
+        fps=fps,
+        episode_seconds=episode_seconds,
+        preview=bool(args.preview),
+        dry_run=bool(args.dry_run),
+    )
+    if result["dry_run"]:
+        plan = {k: v for k, v in result.items() if k != "dry_run"}
         print(json.dumps(plan, ensure_ascii=False, indent=2))
         return EXIT_OK
-    if root.exists():
-        raise ValidationError(f"输出目录已存在：{root}")
 
-    conn = PiperConnection(machine.can_interface)
-    cameras: dict[str, OpenCVCamera] = {}
-    preview = CameraPreview() if args.preview else None
-    sync = SampleSynchronizer()
-    writer: EpisodeWriter | None = None
-    accepted = 0
-    try:
-        cameras["external"] = OpenCVCamera.from_config(machine.external_camera)
-        cameras["wrist"] = OpenCVCamera.from_config(machine.wrist_camera)
-        conn.connect()
-        conn.wait_fresh(timeout_s=10.0, min_hz=1.0)
-
-        writer = EpisodeWriter.create(
-            repo_id=repo_id,
-            root=root,
-            fps=fps,
-            external_shape=(machine.external_camera.height, machine.external_camera.width),
-            wrist_shape=(machine.wrist_camera.height, machine.wrist_camera.width),
-            use_videos=True,
-        )
-        write_collection_spec(root, plan)
-
-        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-            def read_sample():
-                futs = {name: pool.submit(cam.read) for name, cam in cameras.items()}
-                frames = {name: fut.result() for name, fut in futs.items()}
-                arm = conn.read_frame()
-                sample = sync.build(arm, frames, host_timestamp=time.time())
-                if preview is not None:
-                    preview.show(frames)
-                return sample
-
-            while accepted < episodes:
-                goal = goals[accepted]
-                input(f"\nEpisode {accepted + 1}/{episodes}, target={goal}. 复位后按回车开始采集: ")
-                try:
-                    capture_frames(
-                        writer,
-                        read_sample,
-                        task=args.task,
-                        frame_count=round(episode_seconds * fps),
-                        fps=fps,
-                    )
-                except KeyboardInterrupt:
-                    writer.discard_episode()
-                    print("\n已放弃本集。")
-                    break
-                decision = input("保存本集? [s]ave / [r]edo / [q]uit: ").strip().lower()
-                if decision in {"s", "save", ""}:
-                    writer.save_episode()
-                    append_episode_annotation(
-                        root,
-                        accepted,
-                        goal_region=goal,
-                        layout_id=args.layout_id,
-                        task=args.task,
-                    )
-                    accepted += 1
-                else:
-                    writer.discard_episode()
-                    if decision in {"q", "quit"}:
-                        break
-        writer.finalize()
-    finally:
-        if preview is not None:
-            preview.close()
-        for cam in cameras.values():
-            cam.close()
-        conn.disconnect()
-
-    print(f"已保存 {accepted}/{episodes} 集到 {root}")
-    return EXIT_OK if accepted == episodes else EXIT_VALIDATION
+    print(f"已保存 {result['accepted']}/{result['requested']} 集到 {result['root']}")
+    return EXIT_OK if result["accepted"] == result["requested"] else EXIT_VALIDATION
 
 
 def register_data_parser(subparsers: argparse._SubParsersAction) -> None:

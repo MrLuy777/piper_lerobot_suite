@@ -12,8 +12,6 @@ from pathlib import Path
 
 from piper_suite.config.machine import CameraConfig, MachineConfig, load_machine_config
 from piper_suite.errors import RuntimeFailure
-from piper_suite.hardware.camera import OpenCVCamera, check_camera_skew
-from piper_suite.hardware.can import PiperConnection
 from piper_suite.specs import JOINT_LIMITS_DEG
 
 REQUIRED_SYSTEM_TOOLS: tuple[str, ...] = ("ip", "candump", "v4l2-ctl", "ffmpeg")
@@ -111,7 +109,7 @@ def check_can_link(
 
 
 def check_arm_state(
-    conn: PiperConnection,
+    conn: object,
     *,
     wait_s: float = 2.0,
     min_hz: float = DEFAULT_MIN_ARM_HZ,
@@ -191,18 +189,21 @@ def check_cameras_only(
     *,
     samples: int = 5,
     max_skew_s: float = 0.08,
-    camera_factory: Callable[[CameraConfig], OpenCVCamera] = OpenCVCamera.from_config,
+    camera_factory: Callable[[CameraConfig], object] | None = None,
 ) -> CheckReport:
     """Verify dual cameras independently without CAN/leader streams (single-arm friendly)."""
+    from piper_suite.hardware.camera import OpenCVCamera, check_camera_skew
+
     if samples < 2:
         raise ValueError("samples 必须 >= 2 以计算实际帧率")
 
+    factory = camera_factory or OpenCVCamera.from_config
     report = CheckReport()
-    cameras: dict[str, OpenCVCamera] = {}
+    cameras: dict[str, object] = {}
     try:
         for name, cfg in (("external", external_cfg), ("wrist", wrist_cfg)):
             try:
-                cameras[name] = camera_factory(cfg)
+                cameras[name] = factory(cfg)
                 report.items.append(
                     CheckItem(
                         name=f"open:{name}",

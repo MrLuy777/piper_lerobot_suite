@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import concurrent.futures
 import json
 import shutil
 import time
@@ -12,20 +13,25 @@ from pathlib import Path
 import numpy as np
 from lerobot.datasets.lerobot_dataset import LeRobotDataset
 
+from piper_suite.config.machine import MachineConfig
 from piper_suite.errors import RuntimeFailure, ValidationError
-from piper_suite.hardware.camera import CameraFrame, check_camera_skew
-from piper_suite.hardware.can import RawArmFrame
+from piper_suite.hardware.camera import (
+    CameraFrame,
+    CameraPreview,
+    OpenCVCamera,
+    check_camera_skew,
+)
+from piper_suite.hardware.can import PiperConnection, RawArmFrame
 from piper_suite.specs import (
     ACTION_KEY,
     ARM_NAMES,
     IMAGE_EXTERNAL_KEY,
     IMAGE_WRIST_KEY,
     STATE_KEY,
+    VALID_GOAL_REGIONS,
     build_dataset_features,
     raw_arm_to_si,
 )
-
-VALID_GOAL_REGIONS = frozenset({"left", "center", "right"})
 
 
 @dataclass(frozen=True)
@@ -399,3 +405,185 @@ def promote_dataset(
     target.parent.mkdir(parents=True, exist_ok=True)
     shutil.move(str(src), str(target))
     return target
+
+
+def run_probe(
+    machine: MachineConfig,
+    *,
+    duration_s: float = 5.0,
+    fps: int = 10,
+    connection_factory: Callable[[str], PiperConnection] = PiperConnection,
+    camera_factory: Callable = OpenCVCamera.from_config,
+    clock: Callable[[], float] = time.time,
+    mono: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
+) -> dict:
+    """Run read-only CAN + dual-camera probe loop and return the summary report."""
+    conn = connection_factory(machine.can_interface)
+    cameras: dict[str, OpenCVCamera] = {}
+    last_report: dict | None = None
+    valid_snapshots = 0
+    sync = SampleSynchronizer()
+    try:
+        cameras["external"] = camera_factory(machine.external_camera)
+        cameras["wrist"] = camera_factory(machine.wrist_camera)
+        conn.connect()
+        deadline = mono() + max(float(duration_s), 0.0)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            while mono() < deadline:
+                futs = {name: pool.submit(cam.read) for name, cam in cameras.items()}
+                arm = conn.read_frame()
+                frames = {name: fut.result() for name, fut in futs.items()}
+                last_report = probe_snapshot(arm, frames, clock(), synchronizer=sync)
+                valid_snapshots += int(last_report["valid"])
+                sleep(1.0 / max(int(fps), 1))
+    finally:
+        for cam in cameras.values():
+            cam.close()
+        conn.disconnect()
+
+    report = last_report or {"valid": False, "error": "probe duration produced no samples"}
+    report["valid_snapshots"] = valid_snapshots
+    return report
+
+
+def record_session(
+    machine: MachineConfig,
+    *,
+    root: Path,
+    repo_id: str,
+    task: str,
+    layout_id: str,
+    goal_sequence: list[str],
+    fps: int,
+    episode_seconds: float,
+    preview: bool = False,
+    dry_run: bool = False,
+    connection_factory: Callable[[str], PiperConnection] = PiperConnection,
+    camera_factory: Callable = OpenCVCamera.from_config,
+    writer_factory: Callable[..., EpisodeWriter] = EpisodeWriter.create,
+    wait_ready_fn: Callable[[int, int, str], None] | None = None,
+    confirm_save_fn: Callable[[], str] | None = None,
+    clock: Callable[[], float] = time.time,
+    mono: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
+) -> dict:
+    """Record a read-only demonstration dataset session with injectable I/O hooks."""
+    episodes = len(goal_sequence)
+    plan = {
+        "can": machine.can_interface,
+        "root": str(root),
+        "repo_id": repo_id,
+        "episodes": episodes,
+        "goal_sequence": list(goal_sequence),
+        "task": task,
+        "layout_id": layout_id,
+        "episode_seconds": float(episode_seconds),
+        "fps": int(fps),
+        "external_camera": {
+            "path": machine.external_camera.path,
+            "width": machine.external_camera.width,
+            "height": machine.external_camera.height,
+            "fps": machine.external_camera.fps,
+            "fourcc": machine.external_camera.fourcc,
+        },
+        "wrist_camera": {
+            "path": machine.wrist_camera.path,
+            "width": machine.wrist_camera.width,
+            "height": machine.wrist_camera.height,
+            "fps": machine.wrist_camera.fps,
+            "fourcc": machine.wrist_camera.fourcc,
+        },
+        "read_only_can": True,
+    }
+    if dry_run:
+        return {"dry_run": True, **plan}
+    if root.exists():
+        raise ValidationError(f"输出目录已存在：{root}")
+
+    if wait_ready_fn is None:
+        def wait_ready_fn(ep_idx: int, total: int, goal: str) -> None:
+            input(f"\nEpisode {ep_idx + 1}/{total}, target={goal}. 复位后按回车开始采集: ")
+
+    if confirm_save_fn is None:
+        def confirm_save_fn() -> str:
+            return input("保存本集? [s]ave / [r]edo / [q]uit: ").strip().lower()
+
+    conn = connection_factory(machine.can_interface)
+    cameras: dict[str, OpenCVCamera] = {}
+    preview_win = CameraPreview() if preview else None
+    sync = SampleSynchronizer()
+    writer: EpisodeWriter | None = None
+    accepted = 0
+    try:
+        cameras["external"] = camera_factory(machine.external_camera)
+        cameras["wrist"] = camera_factory(machine.wrist_camera)
+        conn.connect()
+        conn.wait_fresh(timeout_s=10.0, min_hz=1.0, clock=clock, mono=mono, sleep=sleep)
+
+        writer = writer_factory(
+            repo_id=repo_id,
+            root=root,
+            fps=fps,
+            external_shape=(machine.external_camera.height, machine.external_camera.width),
+            wrist_shape=(machine.wrist_camera.height, machine.wrist_camera.width),
+            use_videos=True,
+        )
+        write_collection_spec(root, plan)
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            def read_sample() -> SynchronizedSample:
+                futs = {name: pool.submit(cam.read) for name, cam in cameras.items()}
+                frames = {name: fut.result() for name, fut in futs.items()}
+                arm = conn.read_frame()
+                sample = sync.build(arm, frames, host_timestamp=clock())
+                if preview_win is not None:
+                    preview_win.show(frames)
+                return sample
+
+            while accepted < episodes:
+                goal = goal_sequence[accepted]
+                wait_ready_fn(accepted, episodes, goal)
+                try:
+                    capture_frames(
+                        writer,
+                        read_sample,
+                        task=task,
+                        frame_count=round(episode_seconds * fps),
+                        fps=fps,
+                        mono=mono,
+                        sleep=sleep,
+                    )
+                except KeyboardInterrupt:
+                    writer.discard_episode()
+                    break
+
+                decision = confirm_save_fn()
+                if decision in {"s", "save", ""}:
+                    writer.save_episode()
+                    append_episode_annotation(
+                        root,
+                        accepted,
+                        goal_region=goal,
+                        layout_id=layout_id,
+                        task=task,
+                    )
+                    accepted += 1
+                else:
+                    writer.discard_episode()
+                    if decision in {"q", "quit"}:
+                        break
+        writer.finalize()
+    finally:
+        if preview_win is not None:
+            preview_win.close()
+        for cam in cameras.values():
+            cam.close()
+        conn.disconnect()
+
+    return {
+        "dry_run": False,
+        "root": str(root),
+        "accepted": accepted,
+        "requested": episodes,
+    }

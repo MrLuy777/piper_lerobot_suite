@@ -32,7 +32,11 @@ from piper_suite.pipeline.eval_offline import run_offline_eval
 from piper_suite.pipeline.infer import FAILURE_MODES, resolve_control_fps, run_inference
 from piper_suite.pipeline.recorder import AsyncVideoAndLogRecorder
 from piper_suite.pipeline.replay import run_replay
-from piper_suite.pipeline.train import resolve_mixed_precision, run_training
+from piper_suite.pipeline.train import (
+    resolve_mixed_precision,
+    run_smoke_training,
+    run_training,
+)
 from piper_suite.specs import IMAGE_EXTERNAL_KEY, IMAGE_WRIST_KEY, STATE_KEY
 
 
@@ -345,3 +349,32 @@ def test_infer_inherits_dataset_fps_records_async_video_and_evaluates_failure_mo
     assert metrics["successes"] == 1
     assert set(metrics["failure_modes"]) == set(FAILURE_MODES)
     assert metrics["failure_modes"]["抓空"] == 1
+
+
+def test_run_smoke_training_builds_command_and_invokes_trainer(tmp_path: Path) -> None:
+    ds_root = _make_standard_dataset(tmp_path / "ds", episodes=1, frames_per_ep=4, fps=10)
+    out_dir = tmp_path / "smoke_out"
+
+    plan = run_smoke_training(ds_root, steps=10, device="cpu", output_dir=out_dir, plan_only=True)
+    assert plan["plan_only"] is True
+    assert "--steps=10" in plan["command"]
+    assert f"--dataset.root={ds_root.resolve()}" in plan["command"]
+
+    seen_cmd: list[str] = []
+
+    def fake_trainer(cmd: list[str], env: dict[str, str]) -> int:
+        assert "PYTHONPATH" not in env
+        seen_cmd.extend(cmd)
+        return 0
+
+    res = run_smoke_training(
+        ds_root,
+        steps=15,
+        device="cpu",
+        batch_size=2,
+        output_dir=out_dir,
+        trainer_fn=fake_trainer,
+    )
+    assert res["exit_code"] == 0
+    assert "--steps=15" in seen_cmd
+    assert "--batch_size=2" in seen_cmd

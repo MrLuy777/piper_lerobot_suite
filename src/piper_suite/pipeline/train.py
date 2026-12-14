@@ -303,3 +303,84 @@ def run_training(
     if exit_code != 0:
         raise RuntimeFailure(f"lerobot-train 失败（退出码 {exit_code}），日志：{train_log}")
     return manifest
+
+
+def run_smoke_training(
+    dataset_root: Path | str,
+    *,
+    steps: int = 20,
+    device: str = "cpu",
+    batch_size: int = 2,
+    repo_id: str | None = None,
+    output_dir: Path | str | None = None,
+    captures_dir: Path | str = "captures",
+    plan_only: bool = False,
+    trainer_fn: Callable[[list[str], dict[str, str]], int] | None = None,
+) -> dict[str, Any]:
+    """Run a short smoke training job directly from a validated dataset root (no YAML needed)."""
+    if steps <= 0:
+        raise ValidationError(f"--steps 必须是正整数，当前为 {steps}")
+    if batch_size <= 0:
+        raise ValidationError(f"--batch-size 必须是正整数，当前为 {batch_size}")
+
+    root = Path(dataset_root).expanduser().resolve()
+    _validate_training_dataset(root)
+
+    stamp = time.strftime("%Y%m%d_%H%M%S")
+    out = (
+        Path(output_dir).expanduser().resolve()
+        if output_dir is not None
+        else Path(captures_dir).expanduser().resolve() / f"train_smoke_{stamp}"
+    )
+    ds_repo_id = repo_id or f"local/smoke_{root.name}"
+    resolved_device = device.strip().lower()
+    if resolved_device == "auto":
+        import torch
+
+        resolved_device = "cuda" if torch.cuda.is_available() else "cpu"
+
+    cmd = [
+        "lerobot-train",
+        f"--dataset.repo_id={ds_repo_id}",
+        f"--dataset.root={root}",
+        "--dataset.use_imagenet_stats=false",
+        "--policy.type=act",
+        f"--policy.device={resolved_device}",
+        "--policy.repo_id=local/smoke",
+        "--policy.push_to_hub=false",
+        f"--output_dir={out}",
+        f"--steps={steps}",
+        f"--batch_size={batch_size}",
+        "--num_workers=0",
+        "--save_checkpoint=false",
+        "--wandb.enable=false",
+    ]
+    if plan_only:
+        return {
+            "plan_only": True,
+            "dataset_root": str(root),
+            "output_dir": str(out),
+            "steps": steps,
+            "device": resolved_device,
+            "batch_size": batch_size,
+            "command": cmd,
+        }
+
+    env = dict(os.environ)
+    env.pop("ACCELERATE_MIXED_PRECISION", None)
+    if trainer_fn is None:
+        proc = subprocess.run(cmd, env=env, check=False)
+        exit_code = int(proc.returncode)
+    else:
+        exit_code = int(trainer_fn(cmd, env))
+
+    if exit_code != 0:
+        raise RuntimeFailure(f"训练烟测失败（退出码 {exit_code}）：{' '.join(cmd)}")
+    return {
+        "dataset_root": str(root),
+        "output_dir": str(out),
+        "steps": steps,
+        "device": resolved_device,
+        "batch_size": batch_size,
+        "exit_code": exit_code,
+    }

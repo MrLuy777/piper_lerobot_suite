@@ -43,6 +43,7 @@ IMAGE_KEYS: tuple[str, ...] = (IMAGE_EXTERNAL_KEY, IMAGE_WRIST_KEY)
 CAMERA_NAMES: tuple[str, ...] = ("external", "wrist")
 STANDARD_FEATURE_KEYS: frozenset[str] = frozenset({STATE_KEY, ACTION_KEY, *IMAGE_KEYS})
 FAILURE_MODES: tuple[str, ...] = ("不动", "抖动", "抓空", "越界", "中途停", "未完成")
+VALID_GOAL_REGIONS: frozenset[str] = frozenset({"left", "center", "right"})
 
 
 def joint_limits_rad() -> tuple[tuple[float, float], ...]:

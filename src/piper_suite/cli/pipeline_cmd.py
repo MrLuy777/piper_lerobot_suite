@@ -27,6 +27,16 @@ def register_pipeline_parsers(subparsers: argparse._SubParsersAction) -> None:
     train_p.add_argument("--eval-config", default=None, type=Path)
     train_p.add_argument("--plan", action="store_true")
 
+    smoke_p = subparsers.add_parser("train-smoke", help="免 YAML 直接对数据集做短步数训练烟测")
+    smoke_p.add_argument("dataset_root", type=Path, help="已采集并校验通过的数据集根目录")
+    smoke_p.add_argument("--steps", type=int, default=20)
+    smoke_p.add_argument("--device", default="cpu", choices=("auto", "cpu", "cuda"))
+    smoke_p.add_argument("--batch-size", type=int, default=2)
+    smoke_p.add_argument("--repo-id", default=None)
+    smoke_p.add_argument("--output-dir", default=None, type=Path)
+    smoke_p.add_argument("--captures-dir", default="captures")
+    smoke_p.add_argument("--plan", action="store_true")
+
     eval_p = subparsers.add_parser("eval-offline", help="离线多维度开环误差评估")
     eval_p.add_argument("--config", required=True, type=Path)
     eval_p.add_argument("--run", default=None)
@@ -99,6 +109,23 @@ def handle_train(args: argparse.Namespace) -> int:
     if not args.plan and args.eval_config is not None:
         eval_res = run_offline_eval(args.eval_config, run_override=result["output_dir"])
         print(json.dumps(eval_res, ensure_ascii=False, indent=2))
+    return EXIT_OK
+
+
+def handle_train_smoke(args: argparse.Namespace) -> int:
+    from piper_suite.pipeline.train import run_smoke_training
+
+    result = run_smoke_training(
+        args.dataset_root,
+        steps=args.steps,
+        device=args.device,
+        batch_size=args.batch_size,
+        repo_id=args.repo_id,
+        output_dir=args.output_dir,
+        captures_dir=args.captures_dir,
+        plan_only=args.plan,
+    )
+    print(json.dumps(result, ensure_ascii=False, indent=2))
     return EXIT_OK
 
 

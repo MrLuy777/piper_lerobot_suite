@@ -15,15 +15,13 @@ from pathlib import Path
 # 失败层 → 文件名，用于汇总时一句话说明“这类失败该怀疑什么”
 _LAYERS = {
     "test_00_env.py": "环境层：装错/装重/被遮蔽，与代码无关",
-    "test_01_schema.py": "契约层：LeRobot v3.0 字段/dtype 被改",
-    "test_02_offline_pipeline.py": "规则层：stale/missing/skew 规则被放宽或收紧",
-    "test_piper_collect.py": "实现层：vendored 采集器或 CLI 被改坏",
-    "test_sampling_timing.py": "时序层：采样/预览/reset 时序补丁被破坏",
-    "test_07_config_reader.py": "配置层：config_reader 与 configs schema 脱节",
-    "test_08_merge_meta.py": "合并层：episode 偏移或 piper_* 注解重建被改坏",
-    "test_09_train_config.py": "配置层：holdout 校验或训练集推导被改坏",
-    "test_10_eval_config.py": "评估层：mode 守卫、checkpoint 解析或冲突校验被改坏",
-    "test_12_infer.py": "推理层：包络/限幅顺序或 8 路观测构造被改坏",
+    "test_suite_foundation.py": "基础契约层：specs/errors/configs schema 或路径解析被改坏",
+    "test_suite_hardware.py": "硬件隔离层：CAN/相机只读连接、安全限幅或硬件自检逻辑被改坏",
+    "test_suite_adapter.py": "适配器层：PiperFollower 8路观测/安全包络/动作夹紧被改坏",
+    "test_suite_data.py": "数据层：3路同步/LeRobot v3.0 写入/校验/合并/切分被改坏",
+    "test_suite_pipeline.py": "流程层：训练/烟测/离线评估/回放/推理主链路被改坏",
+    "test_suite_cli.py": "命令行层：piper-suite 子命令路由、延迟加载或退出码被改坏",
+    "test_suite_scripts.py": "入口层：scripts/ 薄壳脚本或 docs 引用漂移",
 }
 
 _TRACE_ENABLED = os.environ.get("PIPER_TEST_TRACE", "1") not in {"", "0", "false", "False"}

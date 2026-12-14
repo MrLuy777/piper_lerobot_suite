@@ -225,6 +225,8 @@ def test_cli_train_eval_replay_infer_plan_modes(tmp_path: Path) -> None:
     )
 
     assert cli_main(["train", "--config", str(train_yaml), "--plan"]) == EXIT_OK
+    assert cli_main(["train-smoke", str(ds_root), "--steps", "10", "--device", "cpu", "--plan"]) == EXIT_OK
+    assert cli_main(["train-smoke", "--help"]) == EXIT_OK
     assert cli_main(["eval-offline", "--config", str(eval_yaml), "--plan"]) == EXIT_OK
     assert cli_main(["replay", "--dataset", str(ds_root), "--dry-run"]) == EXIT_OK
     assert (

@@ -17,6 +17,11 @@ from piper_suite.specs import (
     si_to_raw_joints,
 )
 
+CTRL_MODE_CAN = 0x01
+MOVE_MODE_JOINT = 0x01
+GRIPPER_ENABLE_CLEAR_ERR = 0x03
+GRIPPER_DEFAULT_EFFORT = 1000
+
 
 @dataclass(frozen=True)
 class RawArmFrame:
@@ -196,13 +201,17 @@ class PiperConnection:
 
     def send_joint_target(self, joints_rad: Sequence[float], speed: int) -> None:
         """Send 6-DoF joint target (rad) with firmware speed percentage."""
-        self.interface.ModeCtrl(0x01, 0x01, int(speed), 0x00)
+        self.interface.ModeCtrl(CTRL_MODE_CAN, MOVE_MODE_JOINT, int(speed), 0x00)
         self.interface.JointCtrl(*si_to_raw_joints(joints_rad))
 
-    def send_gripper_target(self, gripper_m: float, effort: int = 1000) -> None:
+    def send_gripper_target(
+        self,
+        gripper_m: float,
+        effort: int = GRIPPER_DEFAULT_EFFORT,
+    ) -> None:
         """Send gripper opening target (m)."""
         raw = max(si_to_raw_gripper(gripper_m), 0)
-        self.interface.GripperCtrl(raw, int(effort), 0x03, 0)
+        self.interface.GripperCtrl(raw, int(effort), GRIPPER_ENABLE_CLEAR_ERR, 0)
 
     def safe_enable(
         self,
