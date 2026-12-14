@@ -64,20 +64,6 @@ def test_piper_suite_comes_from_this_repo() -> None:
     )
 
 
-def test_piper_collect_comes_from_this_repo() -> None:
-    """过渡期 piper_collect 必须来自本仓 src/；失败=同名包遮蔽。"""
-    spec = importlib.util.find_spec("piper_collect")
-    assert spec is not None and spec.origin is not None, (
-        "piper_collect 未安装；先执行 uv sync"
-    )
-    origin = Path(spec.origin).resolve()
-    expected = (Path(__file__).resolve().parents[1]
-                / "src" / "piper_collect" / "__init__.py").resolve()
-    assert origin == expected, (
-        f"piper_collect 来自 {origin}，不是本仓的 {expected}"
-    )
-
-
 def test_piper_sdk_has_version_metadata() -> None:
     """piper-sdk 必须留下版本证据；失败=以源码路径方式装、缺 dist-info。"""
     import piper_sdk

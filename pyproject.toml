@@ -31,8 +31,6 @@ dev = ["pytest", "ruff"]
 
 [project.scripts]
 piper-suite = "piper_suite.cli.main:main"
-piper-collect = "piper_collect.cli:main"
-piper-check = "piper_collect.check:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

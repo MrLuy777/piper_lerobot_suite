@@ -1,36 +1,34 @@
 # 命令参考
 
-每个可执行脚本一份说明；脚本头部 `# docs:` 指向这里。脚本里只保留功能与设计思路，
-参数、退出码、失败处理以本目录为准。
+> 主入口已收敛为统一 CLI **`piper-suite <command>`**（执行 `piper-suite --help` 或 `piper-suite <command> --help` 查看实时参数）；原有 `scripts/` 已瘦身为对 `piper-suite` 的极薄转发。
 
-| 脚本 | 说明 | 所属步骤 |
+| 子命令 / 兼容脚本 | 说明 | 所属步骤 |
 |---|---|---|
 | [activate](activate.md) | 进入项目环境（必须 `source`） | 00/01 软件环境 |
-| [check-env](check-env.md) | 软件环境自检 | 00/01 软件环境 |
-| [check-devices](check-devices.md) | 设备节点检查 | 00/02 组装与上电 |
-| [check-config](check-config.md) | 配置自检 | 00/03 硬件信息 |
-| [check-can](check-can.md) | CAN 链路检查 | 00/04 CAN 链路 |
-| [check-state](check-state.md) | 从臂状态检查（只读） | 03/02 单从臂接入 |
-| [run-pose](run-pose.md) | 姿态查看 / 下发目标 / 失能 / 保持 | 03/02 单从臂接入 |
-| [run-infer](run-infer.md) | 实机推理（影子 / 闭环） | 03/04 实机推理 |
-| [check-probe](check-probe.md) | 冒烟检查（四路 CAN + 两路相机） | 01/01 冒烟 |
-| [check-record](check-record.md) | 采集前验收 | 01/03 正式采集 |
-| [run-record](run-record.md) | 采集数据 | 01/03 正式采集 |
-| [check-dataset](check-dataset.md) | 数据集校验 | 01/04 校验与归档 |
-| [run-promote](run-promote.md) | 数据集归档 | 01/04 校验与归档 |
-| [run-merge](run-merge.md) | 多数据集合并 | 01/04 校验与归档 |
-| [run-train-smoke](run-train-smoke.md) | 训练烟测 | 02/01 训练烟测 |
-| [run-train-act](run-train-act.md) | 正式训练（ACT） | 02/02 正式训练 |
-| [run-eval-offline](run-eval-offline.md) | 离线评估（留出集误差） | 02/03 离线评估 |
-| [tools-sync-upstream](tools-sync-upstream.md) | 同步 vendored 上游 | 维护 |
-| [lib](lib.md) | 公共库、`PIPER_*` 配置、`configs/` 读取 | 全部 |
+| `piper-suite check env`（[check-env](check-env.md)） | 软件环境、依赖隔离与系统工具链自检 | 00/01 软件环境 |
+| [check-devices](check-devices.md) | 硬件设备节点检查 | 00/02 组装与上电 |
+| `piper-suite check config`（[check-config](check-config.md)） | `machine.toml` 配置与设备节点校验 | 00/03 硬件信息 |
+| `piper-suite check can`（[check-can](check-can.md)） | CAN 链路检查 | 00/04 CAN 链路 |
+| `piper-suite check camera` | 单从臂纯相机独立取图与 skew 检查 | 00/03 / 03/02 |
+| `piper-suite check state`（[check-state](check-state.md)） | 从臂状态检查（只读） | 03/02 单从臂接入 |
+| `piper-suite pose`（[run-pose](run-pose.md)） | 姿态查看 / 下发目标 / 失能 / 保持 | 03/02 单从臂接入 |
+| `piper-suite check probe`（[check-probe](check-probe.md)） | 冒烟检查（四路 CAN + 两路相机） | 01/01 冒烟 |
+| [check-record](check-record.md) | 采集前硬件与配置联合验收 | 01/03 正式采集 |
+| `piper-suite data record`（[run-record](run-record.md)） | 只读采集标准 3 路数据集 | 01/03 正式采集 |
+| `piper-suite check dataset`（[check-dataset](check-dataset.md)） | 数据集完整性与强制标注校验 | 01/04 校验与归档 |
+| `piper-suite data promote`（[run-promote](run-promote.md)） | 数据集归档 | 01/04 校验与归档 |
+| `piper-suite data merge`（[run-merge](run-merge.md)） | 多数据集合并并重建注解 | 01/04 校验与归档 |
+| `piper-suite data split` | 按索引 / `layout_id` / `goal_region` 分层切分 | 02/02 正式训练 |
+| `piper-suite train`（[run-train-act](run-train-act.md) / [run-train-smoke](run-train-smoke.md)） | 策略训练与训练烟测 | 02/01–02 |
+| `piper-suite eval-offline`（[run-eval-offline](run-eval-offline.md)） | 离线多维开环误差评估 | 02/03 离线评估 |
+| `piper-suite replay` | 数据集开环轨迹回放验证 | 03/03 回放 |
+| `piper-suite infer`（[run-infer](run-infer.md)） | 实机推理（影子 / 闭环）与失败归因 | 03/04 实机推理 |
+| [lib](lib.md) | `scripts/lib.sh` 轻量转发辅助 | 全部 |
 
-## 写作规则
+## 统一退出码约定
 
-- 脚本头部 3 行：`# docs:` 链接、功能一句、设计思路一句。
-- 脚本内只写 `# 1)` 这类功能注释；不写用法、示例、退出码、失败处理。
-- 错误信息只报事实（带编号）；处理办法写在对应文档的「失败处理」。
-- 改脚本选项或行为时同步本目录；`tests/test_06_docs_contract.py` 会检查链接与选项覆盖。
-- 不写会漂移的数字（如用例条数、PASS 项数），需要时写“全部 PASS”。
-
-其他文档涉及脚本时只链接到本目录，不复制参数表。
+- `0`：成功
+- `1`：运行期 / 硬件通信 / 执行失败
+- `2`：CLI 参数或文件读写用法错误
+- `3`：配置、Schema、契约或数据集校验不合法
+- `130`：用户 `Ctrl-C` 中断
