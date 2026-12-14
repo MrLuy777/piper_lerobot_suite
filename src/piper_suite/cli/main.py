@@ -7,17 +7,17 @@ import sys
 from collections.abc import Sequence
 
 from piper_suite import __version__
-from piper_suite.errors import EXIT_OK, UsageError, exit_code_for
-
-SUBCOMMANDS: tuple[tuple[str, str], ...] = (
-    ("check", "环境、配置、硬件与数据集全链路诊断"),
-    ("pose", "机械臂安全摆位与状态控制"),
-    ("data", "只读采集、归档、合并与数据集切分"),
-    ("train", "策略训练与训练烟测"),
-    ("eval-offline", "离线多维度开环误差评估"),
-    ("replay", "数据集动作轨迹回放验证"),
-    ("infer", "实机影子与闭环推理"),
+from piper_suite.cli.check_cmd import handle_check, register_check_parser
+from piper_suite.cli.data_cmd import handle_data, register_data_parser
+from piper_suite.cli.pipeline_cmd import (
+    handle_eval_offline,
+    handle_infer,
+    handle_replay,
+    handle_train,
+    register_pipeline_parsers,
 )
+from piper_suite.cli.pose_cmd import handle_pose, register_pose_parser
+from piper_suite.errors import EXIT_INTERRUPT, EXIT_OK, EXIT_USAGE, exit_code_for
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -27,8 +27,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     subparsers = parser.add_subparsers(dest="command", metavar="<command>")
-    for name, help_text in SUBCOMMANDS:
-        subparsers.add_parser(name, help=help_text, add_help=False)
+    register_check_parser(subparsers)
+    register_pose_parser(subparsers)
+    register_data_parser(subparsers)
+    register_pipeline_parsers(subparsers)
     return parser
 
 
@@ -36,21 +38,35 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args_list = list(sys.argv[1:] if argv is None else argv)
     try:
-        namespace, _remaining = parser.parse_known_args(args_list)
-        if not namespace.command:
+        if not args_list:
             parser.print_help()
             return EXIT_OK
-        if args_list in (["-h"], ["--help"]):
-            parser.print_help()
-            return EXIT_OK
-        raise UsageError(
-            f"子命令 '{namespace.command}' 尚未完成迁移；请参考 docs/整改待办.md 推进对应模块"
-        )
+        args = parser.parse_args(args_list)
+        if args.command == "check":
+            return handle_check(args)
+        if args.command == "pose":
+            return handle_pose(args)
+        if args.command == "data":
+            return handle_data(args)
+        if args.command == "train":
+            return handle_train(args)
+        if args.command == "eval-offline":
+            return handle_eval_offline(args)
+        if args.command == "replay":
+            return handle_replay(args)
+        if args.command == "infer":
+            return handle_infer(args)
+        parser.print_help()
+        return EXIT_USAGE
     except SystemExit as exc:
-        return int(exc.code) if isinstance(exc.code, int) else EXIT_OK
+        if exc.code is None:
+            return EXIT_OK
+        return int(exc.code) if isinstance(exc.code, int) else EXIT_USAGE
     except BaseException as exc:  # noqa: BLE001
         code = exit_code_for(exc)
-        if code != 130:
+        if code == EXIT_INTERRUPT:
+            print("\n[中断] 用户中断执行", file=sys.stderr)
+        else:
             print(f"[错误] {exc}", file=sys.stderr)
         return code
 
