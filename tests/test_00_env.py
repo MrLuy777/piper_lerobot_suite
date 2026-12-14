@@ -1,7 +1,6 @@
-"""无硬件环境自检：Python、lerobot、插件注册、vendored 包来源、piper_sdk。
+"""无硬件环境自检：Python、lerobot、包来源、依赖清理、piper_sdk。
 
 这些断言对应技术约束，任何一条失败都说明环境装错了，而不是代码逻辑错。
-逐条判定与失败排查见 docs/00_环境配置/01_软件环境.md 的「验收」。
 """
 
 import importlib.metadata
@@ -22,33 +21,51 @@ def test_lerobot_version_is_044() -> None:
     import lerobot
 
     assert lerobot.__version__ == "0.4.4", (
-        f"需要 lerobot==0.4.4（该版本才有 MotorsBusBase），当前 {lerobot.__version__}"
+        f"需要 lerobot==0.4.4，当前 {lerobot.__version__}"
     )
 
 
 def test_motors_bus_base_is_available() -> None:
-    """采集器依赖 MotorsBusBase；失败=lerobot 版本或接口变了。"""
+    """依赖 MotorsBusBase；失败=lerobot 版本或接口变了。"""
     from lerobot.motors import motors_bus
 
     assert hasattr(motors_bus, "MotorsBusBase"), (
-        "lerobot.motors.motors_bus.MotorsBusBase 不存在；只可能是 lerobot 被降级了"
+        "lerobot.motors.motors_bus.MotorsBusBase 不存在"
     )
 
 
-def test_piper_follower_config_is_registered() -> None:
-    """插件必须把 piper_follower 注册成 PiperFollowerConfig；失败=插件没装/版本不对。"""
-    from lerobot.robots import RobotConfig
-    from lerobot.utils.import_utils import register_third_party_plugins
+def test_wego_piper_plugin_is_removed() -> None:
+    """已决定直连 piper_sdk，不再依赖 lerobot-robot-wego-piper（避免 OpenCV 双版本冲突）。"""
+    try:
+        version = importlib.metadata.version("lerobot-robot-wego-piper")
+    except importlib.metadata.PackageNotFoundError:
+        return
+    raise AssertionError(f"lerobot-robot-wego-piper ({version}) 不应再安装")
 
-    register_third_party_plugins()
-    config_class = RobotConfig.get_choice_class("piper_follower")
-    assert config_class.__name__ == "PiperFollowerConfig", (
-        f"piper_follower 注册到了意外类型: {config_class!r}"
+
+def test_pyyaml_is_available() -> None:
+    """配置解析显式依赖 pyyaml。"""
+    import yaml
+
+    assert hasattr(yaml, "safe_load")
+
+
+def test_piper_suite_comes_from_this_repo() -> None:
+    """piper_suite 必须来自本仓 src/；失败=同名包遮蔽或未 sync。"""
+    spec = importlib.util.find_spec("piper_suite")
+    assert spec is not None and spec.origin is not None, (
+        "piper_suite 未安装；先执行 uv sync"
+    )
+    origin = Path(spec.origin).resolve()
+    expected = (Path(__file__).resolve().parents[1]
+                / "src" / "piper_suite" / "__init__.py").resolve()
+    assert origin == expected, (
+        f"piper_suite 来自 {origin}，不是本仓的 {expected}"
     )
 
 
 def test_piper_collect_comes_from_this_repo() -> None:
-    """piper_collect 必须来自本仓 src/；失败=同名包遮蔽（PYTHONPATH / 全局 / 别的 venv）。"""
+    """过渡期 piper_collect 必须来自本仓 src/；失败=同名包遮蔽。"""
     spec = importlib.util.find_spec("piper_collect")
     assert spec is not None and spec.origin is not None, (
         "piper_collect 未安装；先执行 uv sync"
@@ -57,8 +74,7 @@ def test_piper_collect_comes_from_this_repo() -> None:
     expected = (Path(__file__).resolve().parents[1]
                 / "src" / "piper_collect" / "__init__.py").resolve()
     assert origin == expected, (
-        f"piper_collect 来自 {origin}，不是本仓的 {expected}；"
-        "可能是同名目录/旧安装遮蔽了 vendored 包"
+        f"piper_collect 来自 {origin}，不是本仓的 {expected}"
     )
 
 

@@ -3,31 +3,34 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "piper-tasks"
-version = "0.1.0"
-description = "Piper leader/follower teleoperation and demonstration collection, with a reproducible environment"
+name = "piper-suite"
+version = "0.2.0"
+description = "AgileX Piper × LeRobot suite for collection, training, evaluation, replay, and rollout"
 readme = "README.md"
 license = { text = "Apache-2.0" }
 requires-python = ">=3.11,<3.12"
 dependencies = [
     "lerobot==0.4.4",
-    "lerobot-robot-wego-piper==0.3.1",
     "piper-sdk==0.7.0a1",
     "opencv-python-headless",
     "numpy",
     "pyarrow",
+    "pyyaml",
     "torch>=2.2.1,<2.11",
     "torchvision>=0.21,<0.26",
 ]
 
 [project.optional-dependencies]
-preview = ["opencv-python"]
+preview = ["opencv-python>=4.11,<5"]
+cpu = ["torch>=2.2.1,<2.11", "torchvision>=0.21,<0.26"]
+cuda = ["torch>=2.2.1,<2.11", "torchvision>=0.21,<0.26"]
 
 # dev 组：`uv sync` 默认会安装它（不是 extra，是 uv 的 dependency-groups）
 [dependency-groups]
 dev = ["pytest", "ruff"]
 
 [project.scripts]
+piper-suite = "piper_suite.cli.main:main"
 piper-collect = "piper_collect.cli:main"
 piper-check = "piper_collect.check:main"
 
@@ -36,9 +39,19 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 # 装了 ROS 的机器会把 launch_testing 注册成 pytest11 插件；这里直接屏蔽，
-# 验收统一走 scripts/check/*.sh（会同时清空 PYTHONPATH 与插件自动加载）。
+# 验收统一走 piper-suite check / scripts/check/*.sh。
 addopts = "-p no:launch_testing"
 testpaths = ["tests"]
+
+[tool.uv]
+conflicts = [
+    [{ extra = "cpu" }, { extra = "cuda" }],
+]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
 
 # CUDA 12.9 轮子。torch 2.10.0 / torchvision 0.25.0 与原先 CPU 锁定的版本一一对应，
 # 只换 CUDA 标签，不动版本。驱动 595 及以上可直接跑（驱动自带向下兼容）。
@@ -49,5 +62,11 @@ url = "https://download.pytorch.org/whl/cu129"
 explicit = true
 
 [tool.uv.sources]
-torch = { index = "pytorch-cu129" }
-torchvision = { index = "pytorch-cu129" }
+torch = [
+    { index = "pytorch-cpu", extra = "cpu" },
+    { index = "pytorch-cu129", extra = "cuda" },
+]
+torchvision = [
+    { index = "pytorch-cpu", extra = "cpu" },
+    { index = "pytorch-cu129", extra = "cuda" },
+]

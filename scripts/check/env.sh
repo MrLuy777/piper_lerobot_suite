@@ -129,27 +129,20 @@ else
     fail "[7] MotorsBusBase 检查跳过：缺少 uv 或 .venv"
 fi
 
-# 8) 第三方插件注册
+# 8) piper_suite 与 pyyaml
 if ((READY == 1)); then
-    if out=$(run_uv python - <<'PY' 2>&1
-from lerobot.robots import RobotConfig
-from lerobot.utils.import_utils import register_third_party_plugins
-
-register_third_party_plugins()
-try:
-    cls = RobotConfig.get_choice_class("piper_follower")
-except Exception as exc:
-    print(f"注册失败：{type(exc).__name__}: {exc}")
-    raise SystemExit(1)
-print(f"{cls.__module__}.{cls.__name__}")
-PY
-    ); then
-        pass "[8] piper_follower 已注册：$(printf '%s\n' "$out" | tail -n 1)"
+    if out=$(run_uv python -c 'import importlib.util, yaml; from pathlib import Path; spec = importlib.util.find_spec("piper_suite"); print(Path(spec.origin).resolve() if spec and spec.origin else "")' 2>&1); then
+        suite_origin=$(printf '%s\n' "$out" | tail -n 1)
+        if [[ "$suite_origin" == "$REPO/src/"* ]]; then
+            pass "[8] piper_suite 来自本仓：$suite_origin"
+        else
+            fail "[8] piper_suite 未从本仓 src/ 加载（实际：${suite_origin:-未找到}）"
+        fi
     else
-        fail "[8] piper_follower 未注册（$(printf '%s' "$out" | tail -n 1)）"
+        fail "[8] 无法导入 piper_suite 或 yaml（$(printf '%s' "$out" | tail -n 1)）"
     fi
 else
-    fail "[8] 插件注册检查跳过：缺少 uv 或 .venv"
+    fail "[8] piper_suite 检查跳过：缺少 uv 或 .venv"
 fi
 
 # 9) piper_collect 来源
@@ -170,6 +163,16 @@ fi
 
 # 10) CLI 入口
 if ((READY == 1)); then
+    if [[ -x "$REPO/.venv/bin/piper-suite" ]]; then
+        if run_uv piper-suite --help >/dev/null 2>&1; then
+            pass "[10] 统一 CLI：piper-suite --help"
+        else
+            fail "[10] piper-suite --help 执行失败"
+        fi
+    else
+        fail "[10] 统一 CLI 不存在：$REPO/.venv/bin/piper-suite"
+    fi
+
     if [[ -x "$REPO/.venv/bin/piper-collect" ]]; then
         if run_uv piper-collect --help >/dev/null 2>&1; then
             pass "[10] 采集器 CLI：piper-collect --help"
