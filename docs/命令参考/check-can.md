@@ -19,7 +19,7 @@ scripts/check/can.sh --help
 
 | 选项 | 说明 |
 |---|---|
-| `--can <名称>` | CAN 接口，默认 `PIPER_CAN`（内置默认 `can0`） |
+| `--can <名称>` | CAN 接口，默认读取 `configs/machine.toml`（缺省回退 `can0`） |
 | `-h, --help` | 显示帮助并退出 |
 
 ## 判据

@@ -18,7 +18,7 @@ AgileX Piper（7-DoF：6 关节 + 夹爪）× [LeRobot](https://github.com/huggi
 | 只读数据采集（标准 3 路特征 + `meta/piper_quality.json`） | ✅ 可用 | `piper-suite data record` |
 | 数据集校验、归档、原子合并与分层留出切分 | ✅ 可用 | `piper-suite check dataset` / `piper-suite data promote\|merge\|split` |
 | 姿态安全摆位（查看 / 单次低速步进 / 失能 / 保持） | ✅ 可用 | `piper-suite pose show\|goto\|release\|hold` |
-| 策略训练（多策略切换 + 可配置精度 + `train_manifest`） | ✅ 可用 | `piper-suite train` |
+| 策略训练与烟测（多策略切换 + 可配置精度 + `train_manifest`） | ✅ 可用 | `piper-suite train` / `train-smoke` |
 | 离线多维评估（复用数据集 + 分关节/步曲线/平滑度） | ✅ 可用 | `piper-suite eval-offline` |
 | 开环轨迹回放与跟踪误差统计 | ✅ 可用 | `piper-suite replay` |
 | 实机影子 / 闭环推理（异步录像 + 6 类失败归因） | ✅ 可用 | `piper-suite infer` |

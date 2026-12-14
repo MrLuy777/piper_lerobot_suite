@@ -8,7 +8,7 @@
 
 | # | 文档 | 状态 | 验收 |
 |---|---|---|---|
-| 1 | [01_训练烟测](01_训练烟测.md) | 已验证（CPU 20 步） | `piper-suite train --steps 20` / `scripts/run/train_smoke.sh` 退出 0 |
+| 1 | [01_训练烟测](01_训练烟测.md) | 已实现并可运行 | `piper-suite train-smoke <数据集根> --steps 20` / `scripts/run/train_smoke.sh` 退出 0 |
 | 2 | [02_正式训练](02_正式训练.md) | 管线与离线回归已验证 | `piper-suite train` 退出 0，产出 `resolved_config.yaml` 与 `train_manifest.json` |
 | 3 | [03_离线评估](03_离线评估.md) | 已实现 | `piper-suite eval-offline` 退出 0，产出 `offline_metrics.json` |
 

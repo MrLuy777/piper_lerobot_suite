@@ -20,7 +20,7 @@ scripts/check/state.sh --help
 
 | 选项 | 说明 |
 |---|---|
-| `--can <名称>` | CAN 接口，默认 `PIPER_CAN`（内置默认 `can0`） |
+| `--can <名称>` | CAN 接口，默认读取 `configs/machine.toml`（缺省回退 `can0`） |
 | `--wait <秒>` | 等待首帧的最长时间，默认 `2.0` |
 | `--joints-only` | 只打印当前关节角（度）与夹爪（mm），不判 PASS/FAIL |
 | `-h, --help` | 显示本帮助并退出 |
