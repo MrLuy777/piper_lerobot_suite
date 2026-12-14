@@ -1,16 +1,15 @@
-# run/train_smoke.sh
+# `piper-suite train-smoke`（`scripts/run/train_smoke.sh`）
 
 训练烟测。脚本：[scripts/run/train_smoke.sh](../../scripts/run/train_smoke.sh)
 
 ## 用途
 
-用 `lerobot-train` 在 CPU 上跑一次极短 ACT（默认 20 步），只验证“数据能被读取、模型能前进一步、
-loss/日志能落盘”。不代表策略有效，也不能用来评价抓取成功率。
+免 YAML 直接在指定数据集上用 `lerobot-train` 跑一次极短 ACT（默认 20 步、CPU、batch size 2），只验证“数据能被读取、模型能前进一步、loss/日志能落盘”。不代表策略有效，也不能用来评价抓取成功率。
 
 ## 用法
 
 ```bash
-scripts/run/train_smoke.sh captures/20261210_1530_pickcube
+piper-suite train-smoke captures/20261210_1530_pickcube [--steps 20] [--device cpu] [--plan]
 scripts/run/train_smoke.sh captures/20261210_1530_pickcube --steps 5 --device cpu
 ```
 
@@ -18,33 +17,37 @@ scripts/run/train_smoke.sh captures/20261210_1530_pickcube --steps 5 --device cp
 
 | 选项 | 说明 |
 |---|---|
-| `<数据集根>` | 必填；通常是通过 `check/dataset.sh` 的那个 root；相对路径按仓库根解析 |
-| `--steps <N>` | smoke 步数，默认 20 |
-| `--device <设备>` | 训练设备，默认 `cpu`；没有 CUDA 时不要改成 `cuda` |
+| `<数据集根>` | 必填；通过 `piper-suite check dataset` 的标准 3 路数据集目录 |
+| `--steps <N>` | smoke 步数，默认 `20` |
+| `--device <设备>` | 训练设备（`auto` / `cpu` / `cuda`），默认 `cpu`；没有 CUDA 时不要传 `cuda` |
+| `--batch-size <N>` | batch size，默认 `2` |
 | `--repo-id <id>` | 数据集 repo id，默认 `local/smoke_<数据集目录名>`，只用于本地读取 |
-| `--output-dir <目录>` | 输出目录，默认 `<PIPER_CAPTURES_DIR>/train_smoke_<YYYYmmdd_HHMMSS>` |
+| `--output-dir <目录>` | 输出目录，默认 `<captures-dir>/train_smoke_<YYYYmmdd_HHMMSS>` |
+| `--captures-dir <目录>` | 默认暂存根目录，默认 `captures` |
+| `--plan` | 仅校验数据集并打印将要执行的 `lerobot-train` 命令，不实际启动训练 |
 | `-h, --help` | 显示帮助并退出 |
 
 ## 内部命令
 
 ```bash
-uv run --no-sync lerobot-train \
-  --dataset.repo_id=<repo-id> --dataset.root=<数据集根> \
+lerobot-train \
+  --dataset.repo_id=<repo-id> --dataset.root=<数据集根> --dataset.use_imagenet_stats=false \
   --policy.type=act --policy.device=<设备> --policy.repo_id=local/smoke \
   --policy.push_to_hub=false --output_dir=<输出目录> \
-  --steps=<N> --batch_size=2 --num_workers=0 \
+  --steps=<N> --batch_size=<batch-size> --num_workers=0 \
   --save_checkpoint=false --wandb.enable=false
 ```
 
-注意：训练命令没有 `--dataset.push_to_hub` 参数，本脚本不会传。
+注意：训练命令没有 `--dataset.push_to_hub` 参数，CLI 不会传。
 
 ## 退出码
 
 | 码 | 含义 |
 |---|---|
-| 0 | smoke 完成 |
-| 1 | 参数/路径/依赖问题（启动前拒绝） |
-| 其它 | `lerobot-train` 的原始退出码 |
+| 0 | smoke 或 `--plan` 完成 |
+| 2 | 参数解析错误 |
+| 3 | 数据集不合法、缺失 `meta/info.json` 或 `--steps`/`--batch-size` 非正数 |
+| 1 | `lerobot-train` 子进程返回非 0 退出码 |
 
 ## 示例
 
@@ -57,7 +60,7 @@ scripts/run/train_smoke.sh captures/20261210_1530_pickcube --steps 5
 
 - `未找到 lerobot-train` → 仓库根 `uv sync`；
 - 数据集读入失败 → 先用 [check-dataset](check-dataset.md) 校验同一个 root；
-- 显存/内存不足 → 保持 `--device cpu` 并降低 `--steps`（`batch_size=2` 固定）。
+- 显存/内存不足 → 保持 `--device cpu` 并降低 `--steps` 或 `--batch-size`。
 
 ## 所属步骤
 

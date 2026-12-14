@@ -9,7 +9,7 @@
 | [check-devices](check-devices.md) | 硬件设备节点检查 | 00/02 组装与上电 |
 | `piper-suite check config`（[check-config](check-config.md)） | `machine.toml` 配置与设备节点校验 | 00/03 硬件信息 |
 | `piper-suite check can`（[check-can](check-can.md)） | CAN 链路检查 | 00/04 CAN 链路 |
-| `piper-suite check camera` | 单从臂纯相机独立取图与 skew 检查 | 00/03 / 03/02 |
+| `piper-suite check camera`（[check-camera](check-camera.md)） | 单从臂纯相机独立取图与 skew 检查 | 00/03 / 03/02 |
 | `piper-suite check state`（[check-state](check-state.md)） | 从臂状态检查（只读） | 03/02 单从臂接入 |
 | `piper-suite pose`（[run-pose](run-pose.md)） | 姿态查看 / 下发目标 / 失能 / 保持 | 03/02 单从臂接入 |
 | `piper-suite check probe`（[check-probe](check-probe.md)） | 冒烟检查（四路 CAN + 两路相机） | 01/01 冒烟 |
@@ -18,10 +18,11 @@
 | `piper-suite check dataset`（[check-dataset](check-dataset.md)） | 数据集完整性与强制标注校验 | 01/04 校验与归档 |
 | `piper-suite data promote`（[run-promote](run-promote.md)） | 数据集归档 | 01/04 校验与归档 |
 | `piper-suite data merge`（[run-merge](run-merge.md)） | 多数据集合并并重建注解 | 01/04 校验与归档 |
-| `piper-suite data split` | 按索引 / `layout_id` / `goal_region` 分层切分 | 02/02 正式训练 |
-| `piper-suite train`（[run-train-act](run-train-act.md) / [run-train-smoke](run-train-smoke.md)） | 策略训练与训练烟测 | 02/01–02 |
+| `piper-suite data split`（[data-split](data-split.md)） | 按索引 / `layout_id` / `goal_region` 分层切分 | 02/02 正式训练 |
+| `piper-suite train`（[run-train-act](run-train-act.md)） | 基于 YAML 实验配置的正式训练 | 02/02 正式训练 |
+| `piper-suite train-smoke`（[run-train-smoke](run-train-smoke.md)） | 免 YAML 快速训练烟测 | 02/01 训练烟测 |
 | `piper-suite eval-offline`（[run-eval-offline](run-eval-offline.md)） | 离线多维开环误差评估 | 02/03 离线评估 |
-| `piper-suite replay` | 数据集开环轨迹回放验证 | 03/03 回放 |
+| `piper-suite replay`（[run-replay](run-replay.md)） | 数据集开环轨迹回放验证 | 03/03 回放 |
 | `piper-suite infer`（[run-infer](run-infer.md)） | 实机推理（影子 / 闭环）与失败归因 | 03/04 实机推理 |
 | [lib](lib.md) | `scripts/lib.sh` 轻量转发辅助 | 全部 |
 
