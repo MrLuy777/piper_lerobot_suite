@@ -1,0 +1,305 @@
+"""Training pipeline: dataset gate, split resolution, config rendering, and manifest."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from piper_suite.config.experiment import (
+    STEPS_PER_EPISODE,
+    TrainExperimentConfig,
+    load_train_experiment,
+    render_lerobot_train_config,
+)
+from piper_suite.data.split import SplitResult, compute_split
+from piper_suite.data.validate import validate_dataset
+from piper_suite.errors import RuntimeFailure, ValidationError
+from piper_suite.specs import STANDARD_FEATURE_KEYS
+
+
+@dataclass(frozen=True)
+class TrainPlan:
+    """Resolved training plan prior to launching ``lerobot-train``."""
+
+    config: TrainExperimentConfig
+    split: SplitResult
+    steps: int
+    accelerate_precision: str | None
+    use_amp: bool
+    output_dir: Path
+    resolved_config: dict[str, Any]
+
+
+def resolve_mixed_precision(
+    precision: str,
+    device: str,
+    *,
+    cuda_available: bool | None = None,
+    bf16_supported: bool | None = None,
+) -> tuple[str | None, bool]:
+    """Resolve Accelerate mixed precision and ``use_amp`` without hardcoding ``bf16``."""
+    import torch
+
+    has_cuda = bool(torch.cuda.is_available()) if cuda_available is None else cuda_available
+    has_bf16 = (
+        bool(torch.cuda.is_bf16_supported())
+        if (bf16_supported is None and has_cuda)
+        else bool(bf16_supported)
+    )
+    req = precision.strip().lower()
+    dev = device.strip().lower()
+
+    if req == "fp32" or dev == "cpu" or (dev == "auto" and not has_cuda):
+        if req in {"bf16", "fp16"} and (dev == "cpu" or not has_cuda):
+            raise ValidationError(f"precision={req} 需要 CUDA，但当前运行设备为 cpu/无可用 GPU")
+        return None, False
+
+    if not has_cuda:
+        if req in {"bf16", "fp16"}:
+            raise ValidationError(f"precision={req} 需要 CUDA，但当前环境 CUDA 不可用")
+        return None, False
+
+    if req == "auto":
+        return ("bf16", True) if has_bf16 else ("fp16", True)
+    if req == "bf16":
+        if not has_bf16:
+            raise ValidationError("当前 GPU/PyTorch 不支持 bf16，请改用 precision=fp16 或 auto")
+        return "bf16", True
+    if req == "fp16":
+        return "fp16", True
+    raise ValidationError(f"不支持的 precision：{precision!r}")
+
+
+def _unique_output_dir(parent: Path, task_name: str) -> Path:
+    stamp = time.strftime("%Y%m%d_%H%M")
+    candidate = parent / f"{stamp}_{task_name}"
+    seq = 1
+    while candidate.exists():
+        seq += 1
+        candidate = parent / f"{stamp}_{task_name}_{seq}"
+    return candidate
+
+
+def _validate_training_dataset(root: Path) -> None:
+    report = validate_dataset(root)
+    if not report.ok:
+        raise ValidationError("训练前数据集校验未通过：" + "；".join(report.issues))
+
+    info = json.loads((root / "meta" / "info.json").read_text(encoding="utf-8"))
+    features = set(info.get("features") or {})
+    missing = sorted(STANDARD_FEATURE_KEYS - features)
+    if missing:
+        raise ValidationError(f"数据集缺少标准特征 {missing}：{root}")
+
+
+def prepare_training_run(
+    config_path: Path | str,
+    *,
+    dataset_root_override: str | Path | None = None,
+    output_parent_override: str | Path | None = None,
+    task_name_override: str | None = None,
+    steps_override: int | None = None,
+    batch_size_override: int | None = None,
+    precision_override: str | None = None,
+    cuda_available: bool | None = None,
+    bf16_supported: bool | None = None,
+) -> TrainPlan:
+    """Validate dataset, resolve stratified split, and render ``lerobot-train`` config."""
+    cfg = load_train_experiment(
+        config_path,
+        dataset_root_override=dataset_root_override,
+        output_parent_override=output_parent_override,
+        task_name_override=task_name_override,
+        steps_override=steps_override,
+        batch_size_override=batch_size_override,
+        precision_override=precision_override,
+    )
+    _validate_training_dataset(cfg.dataset.root)
+
+    split = compute_split(
+        cfg.dataset.root,
+        holdout_episodes=cfg.holdout_episodes,
+        holdout_layout_ids=cfg.holdout_layout_ids,
+        holdout_goal_regions=cfg.holdout_goal_regions,
+    )
+
+    device_str = str((cfg.lerobot_config.get("policy") or {}).get("device") or "auto")
+    accel_prec, use_amp = resolve_mixed_precision(
+        cfg.precision,
+        device_str,
+        cuda_available=cuda_available,
+        bf16_supported=bf16_supported,
+    )
+
+    out_dir = _unique_output_dir(cfg.output_parent, cfg.task_name)
+    train_out = out_dir / "train_out"
+    rendered = render_lerobot_train_config(
+        cfg,
+        train_episodes=list(split.train_episodes),
+        output_dir=train_out,
+        use_amp=use_amp,
+    )
+    steps = int(rendered["steps"]) if rendered.get("steps") else len(split.train_episodes) * STEPS_PER_EPISODE
+
+    return TrainPlan(
+        config=cfg,
+        split=split,
+        steps=steps,
+        accelerate_precision=accel_prec,
+        use_amp=use_amp,
+        output_dir=out_dir,
+        resolved_config=rendered,
+    )
+
+
+def _git_info(repo_root: Path | None) -> dict[str, object]:
+    if repo_root is None:
+        return {"commit": "", "dirty": False}
+    try:
+        commit = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            check=False,
+        ).stdout.strip()
+        dirty = bool(
+            subprocess.run(
+                ["git", "status", "--porcelain"],
+                cwd=repo_root,
+                capture_output=True,
+                text=True,
+                check=False,
+            ).stdout.strip()
+        )
+        return {"commit": commit, "dirty": dirty}
+    except OSError:
+        return {"commit": "", "dirty": False}
+
+
+def _torch_info() -> dict[str, object]:
+    import torch
+
+    info: dict[str, object] = {
+        "version": torch.__version__,
+        "cuda_build": torch.version.cuda,
+        "cuda_available": bool(torch.cuda.is_available()),
+    }
+    if torch.cuda.is_available():
+        info["gpu"] = torch.cuda.get_device_name(0)
+    return info
+
+
+def run_training(
+    config_path: Path | str,
+    *,
+    dataset_root_override: str | Path | None = None,
+    output_parent_override: str | Path | None = None,
+    task_name_override: str | None = None,
+    steps_override: int | None = None,
+    batch_size_override: int | None = None,
+    precision_override: str | None = None,
+    plan_only: bool = False,
+    repo_root: Path | None = None,
+    trainer_fn: Callable[[Path, dict[str, str], Path], int] | None = None,
+) -> dict[str, Any]:
+    """Execute training run and write immutable ``train_manifest.json``."""
+    plan = prepare_training_run(
+        config_path,
+        dataset_root_override=dataset_root_override,
+        output_parent_override=output_parent_override,
+        task_name_override=task_name_override,
+        steps_override=steps_override,
+        batch_size_override=batch_size_override,
+        precision_override=precision_override,
+    )
+    if plan_only:
+        return {
+            "plan_only": True,
+            "task_name": plan.config.task_name,
+            "policy_type": plan.config.policy_type,
+            "dataset_root": str(plan.config.dataset.root),
+            "train_episodes": list(plan.split.train_episodes),
+            "holdout_episodes": list(plan.split.holdout_episodes),
+            "steps": plan.steps,
+            "batch_size": plan.config.batch_size,
+            "precision": plan.accelerate_precision or "fp32",
+            "output_dir": str(plan.output_dir),
+        }
+
+    plan.output_dir.mkdir(parents=True, exist_ok=False)
+    resolved_path = plan.output_dir / "resolved_config.yaml"
+    resolved_path.write_text(
+        yaml.safe_dump(plan.resolved_config, sort_keys=False, allow_unicode=True),
+        encoding="utf-8",
+    )
+
+    env = dict(os.environ)
+    if plan.accelerate_precision:
+        env["ACCELERATE_MIXED_PRECISION"] = plan.accelerate_precision
+    else:
+        env.pop("ACCELERATE_MIXED_PRECISION", None)
+
+    train_log = plan.output_dir / "train.log"
+    started_at = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+
+    if trainer_fn is None:
+        with train_log.open("w", encoding="utf-8") as log_file:
+            proc = subprocess.run(
+                ["lerobot-train", f"--config_path={resolved_path}"],
+                env=env,
+                stdout=log_file,
+                stderr=subprocess.STDOUT,
+                check=False,
+            )
+            exit_code = int(proc.returncode)
+    else:
+        exit_code = int(trainer_fn(resolved_path, env, train_log))
+
+    finished_at = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+
+    manifest = {
+        "schema_version": 2,
+        "task_name": plan.config.task_name,
+        "policy_type": plan.config.policy_type,
+        "config": str(Path(config_path).resolve()),
+        "resolved_config": str(resolved_path),
+        "dataset_root": str(plan.config.dataset.root),
+        "dataset": {
+            "episodes": plan.config.dataset.total_episodes,
+            "frames": plan.config.dataset.total_frames,
+            "codebase_version": plan.config.dataset.codebase_version,
+            "train_episodes": list(plan.split.train_episodes),
+            "holdout_episodes": list(plan.split.holdout_episodes),
+        },
+        "train": {
+            "steps": plan.steps,
+            "batch_size": plan.config.batch_size,
+            "precision": plan.accelerate_precision or "fp32",
+            "use_amp": plan.use_amp,
+        },
+        "output_dir": str(plan.output_dir),
+        "train_output": str(plan.output_dir / "train_out"),
+        "train_log": str(train_log),
+        "git": _git_info(repo_root),
+        "torch": _torch_info(),
+        "started_at": started_at,
+        "finished_at": finished_at,
+        "exit_code": exit_code,
+    }
+    manifest_path = plan.output_dir / "train_manifest.json"
+    manifest_path.write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    if exit_code != 0:
+        raise RuntimeFailure(f"lerobot-train 失败（退出码 {exit_code}），日志：{train_log}")
+    return manifest
