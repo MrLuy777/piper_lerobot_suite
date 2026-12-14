@@ -8,28 +8,18 @@ import importlib.metadata
 import importlib.util
 import json
 import os
+import shutil
 import sys
 import time
 from pathlib import Path
 
 from piper_suite.cli.common import add_machine_options, resolve_machine_config
-from piper_suite.data.collect import probe_snapshot
-from piper_suite.data.validate import validate_dataset
 from piper_suite.errors import EXIT_OK, EXIT_RUNTIME, EXIT_VALIDATION, RuntimeFailure
-from piper_suite.hardware.camera import OpenCVCamera
-from piper_suite.hardware.can import PiperConnection
-from piper_suite.hardware.check import (
-    CheckItem,
-    CheckReport,
-    check_arm_state,
-    check_cameras_only,
-    check_can_link,
-    check_machine_config,
-    check_system_tools,
-)
+
+REQUIRED_SYSTEM_TOOLS: tuple[str, ...] = ("ip", "candump", "v4l2-ctl", "ffmpeg")
 
 
-def _print_report(report: CheckReport) -> int:
+def _print_report(report) -> int:
     for item in report.items:
         tag = "[PASS]" if item.ok else "[FAIL]"
         stream = sys.stdout if item.ok else sys.stderr
@@ -41,56 +31,68 @@ def _print_report(report: CheckReport) -> int:
 
 
 def _run_check_env(strict_tools: bool) -> int:
-    items: list[CheckItem] = []
+    results: list[tuple[str, bool, str]] = []
 
     py_ok = sys.version_info[:2] == (3, 11)
-    items.append(CheckItem("python==3.11", py_ok, sys.version.split()[0]))
+    results.append(("python==3.11", py_ok, sys.version.split()[0]))
 
     try:
         import lerobot
 
         lr_ver = getattr(lerobot, "__version__", "")
-        items.append(CheckItem("lerobot==0.4.4", lr_ver == "0.4.4", lr_ver))
+        results.append(("lerobot==0.4.4", lr_ver == "0.4.4", lr_ver))
     except Exception as exc:  # noqa: BLE001
-        items.append(CheckItem("lerobot==0.4.4", False, str(exc)))
+        results.append(("lerobot==0.4.4", False, str(exc)))
 
     spec = importlib.util.find_spec("piper_suite")
     suite_ok = spec is not None and spec.origin is not None
-    items.append(CheckItem("piper_suite", suite_ok, str(spec.origin) if spec else "未安装"))
+    results.append(("piper_suite", suite_ok, str(spec.origin) if spec else "未安装"))
 
     try:
         import yaml
 
-        items.append(CheckItem("pyyaml", hasattr(yaml, "safe_load"), "available"))
+        results.append(("pyyaml", hasattr(yaml, "safe_load"), "available"))
     except Exception as exc:  # noqa: BLE001
-        items.append(CheckItem("pyyaml", False, str(exc)))
+        results.append(("pyyaml", False, str(exc)))
 
     try:
         sdk_ver = importlib.metadata.version("piper-sdk")
-        items.append(CheckItem("piper-sdk", bool(sdk_ver), sdk_ver))
+        results.append(("piper-sdk", bool(sdk_ver), sdk_ver))
     except Exception as exc:  # noqa: BLE001
-        items.append(CheckItem("piper-sdk", False, str(exc)))
+        results.append(("piper-sdk", False, str(exc)))
 
     py_path = os.environ.get("PYTHONPATH", "")
-    items.append(
-        CheckItem(
+    results.append(
+        (
             "PYTHONPATH_clean",
             not py_path,
             "clean" if not py_path else f"非空（{py_path}），建议 source scripts/activate.sh",
         )
     )
 
-    tools_report = check_system_tools()
-    if strict_tools:
-        items.extend(tools_report.items)
-    else:
-        for t in tools_report.items:
-            print(f"[{'PASS' if t.ok else 'WARN'}] {t.name}：{t.detail}")
+    for tool in REQUIRED_SYSTEM_TOOLS:
+        located = shutil.which(tool)
+        if strict_tools:
+            results.append((f"tool:{tool}", bool(located), located or f"未找到 {tool}"))
+        else:
+            tag = "PASS" if located else "WARN"
+            print(f"[{tag}] tool:{tool}：{located or f'未找到 {tool}'}")
 
-    return _print_report(CheckReport(items=items))
+    passed = True
+    for name, ok, detail in results:
+        tag = "[PASS]" if ok else "[FAIL]"
+        stream = sys.stdout if ok else sys.stderr
+        print(f"{tag} {name}：{detail}", file=stream)
+        if not ok:
+            passed = False
+    return EXIT_OK if passed else EXIT_RUNTIME
 
 
 def _run_check_probe(args: argparse.Namespace) -> int:
+    from piper_suite.data.collect import probe_snapshot
+    from piper_suite.hardware.camera import OpenCVCamera
+    from piper_suite.hardware.can import PiperConnection
+
     machine = resolve_machine_config(
         args.machine,
         can_override=args.can,
@@ -169,7 +171,9 @@ def handle_check(args: argparse.Namespace) -> int:
     if cmd == "env":
         return _run_check_env(args.strict_tools)
     if cmd == "config":
-        cfg = check_machine_config(args.machine, check_devices=not args.allow_missing)
+        from piper_suite.config.machine import load_machine_config
+
+        cfg = load_machine_config(args.machine, check_devices=not args.allow_missing)
         print(
             f"[PASS] 配置有效：can={cfg.can_interface} "
             f"ext={cfg.external_camera.path}({cfg.external_camera.width}x{cfg.external_camera.height}@{cfg.external_camera.fps}) "
@@ -177,9 +181,13 @@ def handle_check(args: argparse.Namespace) -> int:
         )
         return EXIT_OK
     if cmd == "can":
+        from piper_suite.hardware.check import check_can_link
+
         machine = resolve_machine_config(args.machine, can_override=args.can)
         return _print_report(check_can_link(machine.can_interface))
     if cmd == "camera":
+        from piper_suite.hardware.check import check_cameras_only
+
         machine = resolve_machine_config(
             args.machine,
             can_override=args.can,
@@ -198,6 +206,9 @@ def handle_check(args: argparse.Namespace) -> int:
             )
         )
     if cmd == "state":
+        from piper_suite.hardware.can import PiperConnection
+        from piper_suite.hardware.check import check_arm_state
+
         machine = resolve_machine_config(args.machine, can_override=args.can)
         with PiperConnection(machine.can_interface) as conn:
             if args.joints_only:
@@ -211,6 +222,8 @@ def handle_check(args: argparse.Namespace) -> int:
     if cmd == "probe":
         return _run_check_probe(args)
     if cmd == "dataset":
+        from piper_suite.data.validate import validate_dataset
+
         report = validate_dataset(args.root, expect_episodes=args.expect_episodes)
         print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
         return EXIT_OK if report.ok else EXIT_VALIDATION

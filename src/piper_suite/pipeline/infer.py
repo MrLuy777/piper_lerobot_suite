@@ -22,12 +22,12 @@ from piper_suite.hardware.safety import (
 from piper_suite.pipeline.recorder import AsyncVideoAndLogRecorder
 from piper_suite.specs import (
     ARM_NAMES,
+    FAILURE_MODES,
     IMAGE_EXTERNAL_KEY,
     IMAGE_WRIST_KEY,
     STATE_KEY,
 )
 
-FAILURE_MODES: tuple[str, ...] = ("不动", "抖动", "抓空", "越界", "中途停", "未完成")
 AUTO_FAILURE_MAP: dict[str, str] = {
     "stale": "中途停",
     "camera_stale": "中途停",

@@ -6,17 +6,13 @@ import argparse
 import json
 from pathlib import Path
 
-from piper_suite.adapter.robot import PiperFollower, PiperFollowerConfig, SafetyConfig
 from piper_suite.cli.common import (
     add_machine_options,
     confirm_word,
     resolve_machine_config,
 )
 from piper_suite.errors import EXIT_OK, EXIT_RUNTIME
-from piper_suite.pipeline.eval_offline import run_offline_eval
-from piper_suite.pipeline.infer import FAILURE_MODES, run_inference
-from piper_suite.pipeline.replay import run_replay
-from piper_suite.pipeline.train import run_training
+from piper_suite.specs import FAILURE_MODES
 
 
 def register_pipeline_parsers(subparsers: argparse._SubParsersAction) -> None:
@@ -85,6 +81,9 @@ def register_pipeline_parsers(subparsers: argparse._SubParsersAction) -> None:
 
 
 def handle_train(args: argparse.Namespace) -> int:
+    from piper_suite.pipeline.eval_offline import run_offline_eval
+    from piper_suite.pipeline.train import run_training
+
     result = run_training(
         args.config,
         dataset_root_override=args.dataset_root,
@@ -104,6 +103,8 @@ def handle_train(args: argparse.Namespace) -> int:
 
 
 def handle_eval_offline(args: argparse.Namespace) -> int:
+    from piper_suite.pipeline.eval_offline import run_offline_eval
+
     result = run_offline_eval(
         args.config,
         run_override=args.run,
@@ -117,6 +118,13 @@ def handle_eval_offline(args: argparse.Namespace) -> int:
 
 
 def handle_replay(args: argparse.Namespace) -> int:
+    from piper_suite.adapter.robot import (
+        PiperFollower,
+        PiperFollowerConfig,
+        SafetyConfig,
+    )
+    from piper_suite.pipeline.replay import run_replay
+
     machine = resolve_machine_config(
         args.machine,
         can_override=args.can,
@@ -153,6 +161,13 @@ def handle_replay(args: argparse.Namespace) -> int:
 
 
 def handle_infer(args: argparse.Namespace) -> int:
+    from piper_suite.adapter.robot import (
+        PiperFollower,
+        PiperFollowerConfig,
+        SafetyConfig,
+    )
+    from piper_suite.pipeline.infer import run_inference
+
     machine = resolve_machine_config(
         args.machine,
         can_override=args.can,

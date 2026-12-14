@@ -9,21 +9,9 @@ import time
 from pathlib import Path
 
 from piper_suite.cli.common import add_machine_options, resolve_machine_config
-from piper_suite.data.collect import (
-    VALID_GOAL_REGIONS,
-    EpisodeWriter,
-    SampleSynchronizer,
-    append_episode_annotation,
-    capture_frames,
-    promote_dataset,
-    write_collection_spec,
-)
-from piper_suite.data.merge import merge_datasets
-from piper_suite.data.split import compute_split
-from piper_suite.data.validate import validate_dataset
 from piper_suite.errors import EXIT_OK, EXIT_VALIDATION, ValidationError
-from piper_suite.hardware.camera import CameraPreview, OpenCVCamera
-from piper_suite.hardware.can import PiperConnection
+
+VALID_GOAL_REGIONS = frozenset({"left", "center", "right"})
 
 
 def _parse_goals(args: argparse.Namespace, episodes: int) -> list[str]:
@@ -42,6 +30,16 @@ def _parse_goals(args: argparse.Namespace, episodes: int) -> list[str]:
 
 
 def _run_data_record(args: argparse.Namespace) -> int:
+    from piper_suite.data.collect import (
+        EpisodeWriter,
+        SampleSynchronizer,
+        append_episode_annotation,
+        capture_frames,
+        write_collection_spec,
+    )
+    from piper_suite.hardware.camera import CameraPreview, OpenCVCamera
+    from piper_suite.hardware.can import PiperConnection
+
     machine = resolve_machine_config(
         args.machine,
         can_override=args.can,
@@ -221,6 +219,8 @@ def handle_data(args: argparse.Namespace) -> int:
     if cmd == "record":
         return _run_data_record(args)
     if cmd == "promote":
+        from piper_suite.data.collect import promote_dataset
+
         machine = resolve_machine_config(args.machine, data_dir_override=args.data_dir)
         target = promote_dataset(
             args.root,
@@ -233,10 +233,14 @@ def handle_data(args: argparse.Namespace) -> int:
         print(json.dumps({"target": str(target), "dry_run": args.dry_run}, ensure_ascii=False))
         return EXIT_OK
     if cmd == "merge":
+        from piper_suite.data.merge import merge_datasets
+
         res = merge_datasets(args.sources, args.out, repo_id=args.repo_id, plan_only=args.plan)
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return EXIT_OK
     if cmd == "split":
+        from piper_suite.data.split import compute_split
+
         eps = [int(x) for x in args.holdout_episodes.split(",") if x.strip()]
         layouts = [x.strip() for x in args.holdout_layout_ids.split(",") if x.strip()]
         regions = [x.strip() for x in args.holdout_goal_regions.split(",") if x.strip()]
@@ -260,6 +264,8 @@ def handle_data(args: argparse.Namespace) -> int:
         )
         return EXIT_OK
     if cmd == "validate":
+        from piper_suite.data.validate import validate_dataset
+
         report = validate_dataset(args.root, expect_episodes=args.expect_episodes)
         print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
         return EXIT_OK if report.ok else EXIT_VALIDATION

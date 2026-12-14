@@ -84,6 +84,27 @@ def _make_dataset(root: Path, *, episodes: int = 2) -> Path:
 
 
 def test_cli_check_env_and_config_subcommands() -> None:
+    import subprocess
+    import sys
+
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import sys; from piper_suite.cli.main import main; "
+                "assert main(['--help']) == 0; "
+                "heavy = {'torch', 'lerobot', 'cv2', 'piper_sdk', 'pyarrow'}; "
+                "loaded = sorted(heavy & set(sys.modules)); "
+                "assert not loaded, f'unexpected heavy imports on --help: {loaded}'"
+            ),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+
     assert cli_main(["--help"]) == EXIT_OK
     assert cli_main(["--version"]) == EXIT_OK
     assert cli_main(["check", "env"]) == EXIT_OK

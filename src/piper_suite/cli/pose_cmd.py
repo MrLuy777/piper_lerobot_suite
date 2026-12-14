@@ -6,19 +6,11 @@ import argparse
 
 from piper_suite.cli.common import confirm_word, resolve_machine_config
 from piper_suite.errors import EXIT_OK, EXIT_RUNTIME, ValidationError
-from piper_suite.hardware.can import PiperConnection
-from piper_suite.hardware.pose import (
-    format_pose,
-    goto_pose,
-    hold_pose,
-    parse_target_text,
-    release_pose,
-    show_pose,
-    target_from_dataset,
-)
 
 
 def _resolve_target(args: argparse.Namespace) -> tuple[list[float], float] | None:
+    from piper_suite.hardware.pose import parse_target_text, target_from_dataset
+
     if args.target is not None:
         return parse_target_text(args.target)
     if args.from_dataset is not None:
@@ -65,6 +57,15 @@ def register_pose_parser(subparsers: argparse._SubParsersAction) -> None:
 
 
 def handle_pose(args: argparse.Namespace) -> int:
+    from piper_suite.hardware.can import PiperConnection
+    from piper_suite.hardware.pose import (
+        format_pose,
+        goto_pose,
+        hold_pose,
+        release_pose,
+        show_pose,
+    )
+
     machine = resolve_machine_config(args.machine, can_override=args.can)
     cmd = args.pose_cmd
 
