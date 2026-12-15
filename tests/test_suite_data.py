@@ -340,3 +340,169 @@ def test_run_probe_and_record_session_offline_with_injected_hooks(tmp_path: Path
     assert res["accepted"] == 2
     assert res["requested"] == 2
     assert validate_dataset(ds_root, expect_episodes=2).ok
+
+
+def test_run_probe_prefers_last_valid_snapshot_when_leader_stops_late(tmp_path: Path) -> None:
+    machine = _fake_machine(tmp_path)
+    tick = {"now": 0.0}
+
+    class _StoppingLeaderConn(_FakeConn):
+        def __init__(self, can_interface: str) -> None:
+            super().__init__(can_interface)
+            self.calls = 0
+
+        def read_frame(self) -> RawArmFrame:
+            self.calls += 1
+            frame = _sample_arm(self.t)
+            if self.calls >= 3:
+                return RawArmFrame(
+                    state_joints=frame.state_joints,
+                    state_gripper=frame.state_gripper,
+                    action_joints=frame.action_joints,
+                    action_gripper=frame.action_gripper,
+                    state_joint_timestamp=frame.state_joint_timestamp,
+                    state_gripper_timestamp=frame.state_gripper_timestamp,
+                    action_joint_timestamp=self.t - 0.25,
+                    action_gripper_timestamp=self.t - 0.25,
+                    state_joint_hz=200.0,
+                    state_gripper_hz=200.0,
+                    action_joint_hz=0.0,
+                    action_gripper_hz=0.0,
+                )
+            return frame
+
+    conn = _StoppingLeaderConn("can0")
+
+    def sleep(dt: float) -> None:
+        tick["now"] += dt
+        conn.t += dt
+
+    report = run_probe(
+        machine,
+        duration_s=0.25,
+        fps=10,
+        connection_factory=lambda _can: conn,
+        camera_factory=lambda cfg: _FakeCamera(conn, skew=0.0 if "0" in cfg.path else 0.005),
+        clock=lambda: conn.t,
+        mono=lambda: tick["now"],
+        sleep=sleep,
+    )
+    assert report["valid"] is True
+    assert report["error"] is None
+    assert report["valid_snapshots"] == 2
+    assert report["stream_hz"]["leader_joints"] > 0.0
+
+
+def test_record_session_with_grabber_drains_cold_start_skew(tmp_path: Path) -> None:
+    import time as _time
+
+    machine = _fake_machine(tmp_path)
+
+    class _RealtimeConn(_FakeConn):
+        def wait_fresh(self, **_kwargs) -> RawArmFrame:
+            return _sample_arm(_time.time())
+
+        def read_frame(self) -> RawArmFrame:
+            return _sample_arm(_time.time())
+
+    class _ColdSkewCam:
+        def __init__(self, cfg: CameraConfig) -> None:
+            self.cfg = cfg
+            self.calls = 0
+
+        def read(self) -> CameraFrame:
+            self.calls += 1
+            offset = 0.25 if (self.calls == 1 and "video2" in self.cfg.path) else 0.0
+            return CameraFrame(
+                image=np.full((64, 64, 3), 100, dtype=np.uint8),
+                timestamp=_time.time() - 0.005 - offset,
+            )
+
+        def close(self) -> None:
+            pass
+
+    ds_root = tmp_path / "grabber_ds"
+    decisions = iter(["s"])
+    res = record_session(
+        machine,
+        root=ds_root,
+        repo_id="local/grabber",
+        task="pickcube",
+        layout_id="layout-A",
+        goal_sequence=["left"],
+        fps=10,
+        episode_seconds=0.2,
+        use_grabber=True,
+        connection_factory=lambda _can: _RealtimeConn("can0"),
+        camera_factory=_ColdSkewCam,
+        writer_factory=lambda **kw: EpisodeWriter.create(**{**kw, "use_videos": False}),
+        wait_ready_fn=lambda _ep, _tot, _goal: None,
+        confirm_save_fn=lambda: next(decisions),
+    )
+    assert res["accepted"] == 1
+    assert validate_dataset(ds_root, expect_episodes=1).ok
+
+
+def test_record_session_allows_unmoved_leader_before_start_and_falls_back_to_state(
+    tmp_path: Path,
+) -> None:
+    machine = _fake_machine(tmp_path)
+    tick = {"now": 0.0}
+
+    class _IdleStartConn(_FakeConn):
+        def __init__(self, can_interface: str) -> None:
+            super().__init__(can_interface)
+            self.calls = 0
+
+        def read_frame(self) -> RawArmFrame:
+            self.calls += 1
+            base = _sample_arm(self.t)
+            if self.calls == 1:
+                return RawArmFrame(
+                    state_joints=base.state_joints,
+                    state_gripper=base.state_gripper,
+                    action_joints=[0.0] * 6,
+                    action_gripper=0.0,
+                    state_joint_timestamp=base.state_joint_timestamp,
+                    state_gripper_timestamp=base.state_gripper_timestamp,
+                    action_joint_timestamp=0.0,
+                    action_gripper_timestamp=0.0,
+                    state_joint_hz=200.0,
+                    state_gripper_hz=200.0,
+                    action_joint_hz=0.0,
+                    action_gripper_hz=0.0,
+                )
+            return base
+
+    conn = _IdleStartConn("can0")
+
+    def sleep(dt: float) -> None:
+        tick["now"] += dt
+        conn.t += dt
+
+    ds_root = tmp_path / "idle_start_ds"
+    decisions = iter(["s"])
+    res = record_session(
+        machine,
+        root=ds_root,
+        repo_id="local/idle",
+        task="pickcube",
+        layout_id="layout-A",
+        goal_sequence=["center"],
+        fps=10,
+        episode_seconds=0.2,
+        connection_factory=lambda _can: conn,
+        camera_factory=lambda cfg: _FakeCamera(conn, skew=0.0 if "0" in cfg.path else 0.005),
+        writer_factory=lambda **kw: EpisodeWriter.create(**{**kw, "use_videos": False}),
+        wait_ready_fn=lambda _ep, _tot, _goal: None,
+        confirm_save_fn=lambda: next(decisions),
+        clock=lambda: conn.t,
+        mono=lambda: tick["now"],
+        sleep=sleep,
+    )
+    assert res["accepted"] == 1
+    reloaded = LeRobotDataset(repo_id="local/idle", root=ds_root)
+    frame0 = reloaded[0]
+    np.testing.assert_allclose(frame0["action"].numpy(), frame0["observation.state"].numpy(), atol=1e-6)
+    frame1 = reloaded[1]
+    assert not np.allclose(frame1["action"].numpy(), frame1["observation.state"].numpy())

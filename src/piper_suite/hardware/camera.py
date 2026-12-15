@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import concurrent.futures
 import re
 import threading
 import time
@@ -227,6 +228,25 @@ class ThreadedCameraGrabber:
         self._stop.set()
         if self._thread is not None:
             self._thread.join(timeout=2.0)
+
+
+def read_cameras_parallel(
+    cameras: dict[str, object],
+    pool: concurrent.futures.ThreadPoolExecutor,
+) -> dict[str, CameraFrame]:
+    """Read one frame from each camera concurrently via ``pool``."""
+    futs = {name: pool.submit(cam.read) for name, cam in cameras.items()}
+    return {name: fut.result() for name, fut in futs.items()}
+
+
+def warmup_cameras(
+    cameras: dict[str, object],
+    pool: concurrent.futures.ThreadPoolExecutor,
+    rounds: int = 2,
+) -> None:
+    """Drain initial cold-start/buffered frames concurrently before timed capture."""
+    for _ in range(max(int(rounds), 0)):
+        read_cameras_parallel(cameras, pool)
 
 
 def check_camera_skew(

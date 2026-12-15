@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import concurrent.futures
 import math
 import shutil
 import subprocess
@@ -192,7 +193,12 @@ def check_cameras_only(
     camera_factory: Callable[[CameraConfig], object] | None = None,
 ) -> CheckReport:
     """Verify dual cameras independently without CAN/leader streams (single-arm friendly)."""
-    from piper_suite.hardware.camera import OpenCVCamera, check_camera_skew
+    from piper_suite.hardware.camera import (
+        OpenCVCamera,
+        check_camera_skew,
+        read_cameras_parallel,
+        warmup_cameras,
+    )
 
     if samples < 2:
         raise ValueError("samples 必须 >= 2 以计算实际帧率")
@@ -218,19 +224,20 @@ def check_cameras_only(
         skews: list[float] = []
         timestamps: dict[str, list[float]] = {"external": [], "wrist": []}
         shapes: dict[str, tuple[int, ...]] = {}
-        for _ in range(samples):
-            pair = {}
-            for name, cam in cameras.items():
-                frame = cam.read()
-                pair[name] = frame
-                timestamps[name].append(frame.timestamp)
-                shapes[name] = frame.image.shape
-            try:
-                skew = check_camera_skew(pair, max_skew_s=max_skew_s)
-                skews.append(skew)
-            except RuntimeFailure as exc:
-                report.items.append(CheckItem(name="camera_skew", ok=False, detail=str(exc)))
-                return report
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max(len(cameras), 1)) as pool:
+            # Drain cold-start frames concurrently so startup exposure lag does not skew sample 0.
+            warmup_cameras(cameras, pool, rounds=2)
+            for _ in range(samples):
+                pair = read_cameras_parallel(cameras, pool)
+                for name, frame in pair.items():
+                    timestamps[name].append(frame.timestamp)
+                    shapes[name] = frame.image.shape
+                try:
+                    skew = check_camera_skew(pair, max_skew_s=max_skew_s)
+                    skews.append(skew)
+                except RuntimeFailure as exc:
+                    report.items.append(CheckItem(name="camera_skew", ok=False, detail=str(exc)))
+                    return report
 
         for name, cfg in (("external", external_cfg), ("wrist", wrist_cfg)):
             dt = timestamps[name][-1] - timestamps[name][0]

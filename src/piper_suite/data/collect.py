@@ -19,7 +19,10 @@ from piper_suite.hardware.camera import (
     CameraFrame,
     CameraPreview,
     OpenCVCamera,
+    ThreadedCameraGrabber,
     check_camera_skew,
+    read_cameras_parallel,
+    warmup_cameras,
 )
 from piper_suite.hardware.can import PiperConnection, RawArmFrame
 from piper_suite.specs import (
@@ -51,9 +54,16 @@ class SynchronizedSample:
 class SampleSynchronizer:
     """Validate freshness and cross-sensor alignment before writing a sample."""
 
-    def __init__(self, max_stream_age_s: float = 0.2, max_camera_skew_s: float = 0.08) -> None:
+    def __init__(
+        self,
+        max_stream_age_s: float = 0.2,
+        max_camera_skew_s: float = 0.08,
+        *,
+        require_action_streams: bool = True,
+    ) -> None:
         self.max_stream_age_s = max_stream_age_s
         self.max_camera_skew_s = max_camera_skew_s
+        self.require_action_streams = require_action_streams
 
     def build(
         self,
@@ -61,12 +71,25 @@ class SampleSynchronizer:
         cameras: dict[str, CameraFrame],
         host_timestamp: float,
     ) -> SynchronizedSample:
+        action_joints = arm.action_joints
+        action_joint_ts = arm.action_joint_timestamp
+        if action_joint_ts <= 0 and not self.require_action_streams:
+            # Before the leader arm moves, piper_sdk holds zeros; mirror follower pose instead.
+            action_joints = arm.state_joints
+            action_joint_ts = arm.state_joint_timestamp
+
+        action_gripper = arm.action_gripper
+        action_gripper_ts = arm.action_gripper_timestamp
+        if action_gripper_ts <= 0 and not self.require_action_streams:
+            action_gripper = arm.state_gripper
+            action_gripper_ts = arm.state_gripper_timestamp
+
         stream_timestamps = np.asarray(
             [
                 arm.state_joint_timestamp,
                 arm.state_gripper_timestamp,
-                arm.action_joint_timestamp,
-                arm.action_gripper_timestamp,
+                action_joint_ts,
+                action_gripper_ts,
             ],
             dtype=np.float64,
         )
@@ -86,7 +109,7 @@ class SampleSynchronizer:
 
         return SynchronizedSample(
             state=raw_arm_to_si(arm.state_joints, arm.state_gripper),
-            action=raw_arm_to_si(arm.action_joints, arm.action_gripper),
+            action=raw_arm_to_si(action_joints, action_gripper),
             images={name: frame.image for name, frame in cameras.items()},
             stream_age_s=np.asarray(stream_ages, dtype=np.float32),
             camera_age_s=np.asarray(
@@ -422,6 +445,7 @@ def run_probe(
     conn = connection_factory(machine.can_interface)
     cameras: dict[str, OpenCVCamera] = {}
     last_report: dict | None = None
+    last_valid_report: dict | None = None
     valid_snapshots = 0
     sync = SampleSynchronizer()
     try:
@@ -435,14 +459,20 @@ def run_probe(
                 arm = conn.read_frame()
                 frames = {name: fut.result() for name, fut in futs.items()}
                 last_report = probe_snapshot(arm, frames, clock(), synchronizer=sync)
-                valid_snapshots += int(last_report["valid"])
+                if last_report["valid"]:
+                    valid_snapshots += 1
+                    last_valid_report = last_report
                 sleep(1.0 / max(int(fps), 1))
     finally:
         for cam in cameras.values():
             cam.close()
         conn.disconnect()
 
-    report = last_report or {"valid": False, "error": "probe duration produced no samples"}
+    report = (
+        last_valid_report
+        or last_report
+        or {"valid": False, "error": "probe duration produced no samples"}
+    )
     report["valid_snapshots"] = valid_snapshots
     return report
 
@@ -459,6 +489,7 @@ def record_session(
     episode_seconds: float,
     preview: bool = False,
     dry_run: bool = False,
+    use_grabber: bool | None = None,
     connection_factory: Callable[[str], PiperConnection] = PiperConnection,
     camera_factory: Callable = OpenCVCamera.from_config,
     writer_factory: Callable[..., EpisodeWriter] = EpisodeWriter.create,
@@ -511,8 +542,14 @@ def record_session(
 
     conn = connection_factory(machine.can_interface)
     cameras: dict[str, OpenCVCamera] = {}
+    grabbers: dict[str, ThreadedCameraGrabber] = {}
+    enable_grabber = (
+        (camera_factory is OpenCVCamera.from_config)
+        if use_grabber is None
+        else bool(use_grabber)
+    )
     preview_win = CameraPreview() if preview else None
-    sync = SampleSynchronizer()
+    sync = SampleSynchronizer(require_action_streams=False)
     writer: EpisodeWriter | None = None
     accepted = 0
     try:
@@ -532,9 +569,28 @@ def record_session(
         write_collection_spec(root, plan)
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            if enable_grabber:
+                # Flush cold-start frames then keep draining V4L2 buffers in background threads
+                # so waiting for user input never accumulates stale frames across cameras.
+                warmup_cameras(cameras, pool, rounds=2)
+                for name, cam in cameras.items():
+                    cam_fps = (
+                        machine.external_camera.fps
+                        if name == "external"
+                        else machine.wrist_camera.fps
+                    )
+                    grabber = ThreadedCameraGrabber(name, cam, fps=cam_fps, mono=mono)
+                    grabber.start()
+                    grabbers[name] = grabber
+
             def read_sample() -> SynchronizedSample:
-                futs = {name: pool.submit(cam.read) for name, cam in cameras.items()}
-                frames = {name: fut.result() for name, fut in futs.items()}
+                if grabbers:
+                    frames = {
+                        name: grabber.latest(timeout_s=1.0, max_stale_s=0.5)
+                        for name, grabber in grabbers.items()
+                    }
+                else:
+                    frames = read_cameras_parallel(cameras, pool)
                 arm = conn.read_frame()
                 sample = sync.build(arm, frames, host_timestamp=clock())
                 if preview_win is not None:
@@ -577,6 +633,8 @@ def record_session(
     finally:
         if preview_win is not None:
             preview_win.close()
+        for grabber in grabbers.values():
+            grabber.close()
         for cam in cameras.values():
             cam.close()
         conn.disconnect()

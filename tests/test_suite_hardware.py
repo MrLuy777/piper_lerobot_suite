@@ -298,6 +298,28 @@ def test_hardware_check_tools_can_arm_and_cameras_only() -> None:
     assert cam_report.passed
     assert cam_report.metrics["max_skew_s"] == 0.0
 
+    class ColdSkewCam:
+        def __init__(self, cfg: CameraConfig) -> None:
+            self.cfg = cfg
+            self.calls = 0
+
+        def read(self) -> CameraFrame:
+            self.calls += 1
+            # Cold-start frame 1 has 0.25 s skew between cameras; subsequent frames align.
+            offset = 0.25 if (self.calls == 1 and "video2" in self.cfg.path) else 0.0
+            ts = 200.0 + self.calls * 0.033 + offset
+            return CameraFrame(
+                image=np.zeros((self.cfg.height, self.cfg.width, 3), dtype=np.uint8),
+                timestamp=ts,
+            )
+
+        def close(self) -> None:
+            pass
+
+    warmed_report = check_cameras_only(ext_cfg, wri_cfg, samples=4, camera_factory=ColdSkewCam)
+    assert warmed_report.passed
+    assert warmed_report.metrics["max_skew_s"] == 0.0
+
 
 def test_pose_target_from_dataset_show_goto_release_hold(tmp_path) -> None:
     ds_root = tmp_path / "ds"
