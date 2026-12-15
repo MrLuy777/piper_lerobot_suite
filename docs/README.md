@@ -12,7 +12,7 @@
 ## 最短路径
 
 ```bash
-bash scripts/setup.sh && source scripts/activate.sh  # 00/01 一键安装（无卡加 --cpu，预览加 --preview）
+bash scripts/setup.sh && source scripts/activate.sh  # 00/01 一键安装（预览加 --preview）
 piper-suite check env --strict-tools                 # 环境与工具链严格检查
 piper-suite check config --machine configs/machine.toml
 piper-suite check can

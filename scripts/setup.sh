@@ -7,7 +7,6 @@ REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 # shellcheck disable=SC1091
 source "$REPO/scripts/lib.sh"
 
-BACKEND=""
 PREVIEW=0
 USE_APT=1
 RUN_CHECK=1
@@ -19,13 +18,11 @@ usage() {
 
 一键配置运行环境：
   1) 检查并用 apt 按需安装 iproute2 / can-utils / v4l-utils / ffmpeg
-  2) 调用 uv sync 创建 Python 3.11 .venv 并安装项目依赖（自动识别 GPU / CPU）
+  2) 调用 uv sync 创建 Python 3.11 .venv 并安装项目依赖（含 PyTorch CUDA 12.9）
   3) 若缺少 configs/machine.toml，从 configs/machine.example.toml 初始化模板
   4) 执行 piper-suite check env 自检
 
 选项：
-  --cuda          强制安装 PyTorch CUDA 依赖（默认检测到 nvidia-smi 时自动启用）
-  --cpu           强制安装 PyTorch CPU 依赖
   --preview       额外安装 preview extra（opencv-python，用于 --preview 预览弹窗）
   --no-apt        跳过 apt 系统工具链安装（仅同步 Python 依赖并做非严格工具检查）
   --skip-check    安装完成后跳过 piper-suite check env
@@ -38,16 +35,6 @@ EOF
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        --cuda)
-            [[ "$BACKEND" == "cpu" ]] && die "--cuda 与 --cpu 不能同时指定"
-            BACKEND="cuda"
-            shift
-            ;;
-        --cpu)
-            [[ "$BACKEND" == "cuda" ]] && die "--cuda 与 --cpu 不能同时指定"
-            BACKEND="cpu"
-            shift
-            ;;
         --preview)
             PREVIEW=1
             shift
@@ -145,20 +132,12 @@ if [[ -z "$UV_BIN" ]]; then
     fi
 fi
 
-if [[ -z "$BACKEND" ]]; then
-    if command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi >/dev/null 2>&1; then
-        BACKEND="cuda"
-    else
-        BACKEND="cpu"
-    fi
-fi
-
-sync_args=(sync --extra "$BACKEND")
+sync_args=(sync)
 if ((PREVIEW)); then
     sync_args+=(--extra preview)
 fi
 
-say "同步 Python 3.11 虚拟环境（backend=$BACKEND, preview=$PREVIEW）..."
+say "同步 Python 3.11 虚拟环境（preview=$PREVIEW）..."
 if ((DRY_RUN)); then
     printf '[dry-run] (cd %q && env -u PYTHONPATH -u VIRTUAL_ENV %q' "$REPO" "$UV_BIN"
     printf ' %q' "${sync_args[@]}"
