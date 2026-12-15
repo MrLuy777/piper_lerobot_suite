@@ -181,3 +181,21 @@ def test_setup_sh_dry_run_and_flag_validation() -> None:
         check=False,
     )
     assert unknown.returncode != 0
+
+
+def test_activate_sh_does_not_enable_errexit_in_caller_shell() -> None:
+    """Sourcing activate.sh must not leak set -euo pipefail into the user's shell."""
+    activate_sh = REPO_ROOT / "scripts" / "activate.sh"
+    res = subprocess.run(
+        [
+            "bash",
+            "-c",
+            f'source "{activate_sh}" >/dev/null; false; echo "STILL_ALIVE:$?"',
+        ],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res.returncode == 0, res.stderr
+    assert "STILL_ALIVE:1" in res.stdout

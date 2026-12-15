@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # docs: docs/命令参考/activate.md
 # 进入项目环境：清空 PYTHONPATH、取消外部 venv、关闭 pytest 插件自动加载、前置本仓 .venv/bin。
-set -euo pipefail 2>/dev/null || true
+# 注意：本脚本供交互式 shell 通过 `source` 执行，严禁设置 `set -euo pipefail`，
+# 否则后续任意返回非 0 的命令（如检查脚本失败）都会直接退出用户终端。
 
 _REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 
