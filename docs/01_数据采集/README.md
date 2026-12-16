@@ -15,6 +15,10 @@
 
 阶段出口：`piper-suite check dataset` 通过，并用 `piper-suite data promote` 归档到 `configs/machine.toml` 配置的 `data_dir`。
 
+## 可选：固定相机位姿校准
+
+- [05_固定相机位姿校准](05_固定相机位姿校准.md)：生成/打印/粘贴 ArUco 标签，登记基准并检测外部相机是否被晃动（登记与检测脚本待实现）。
+
 ## 规范与清单
 
 - [采集规范](采集规范.md)：目录命名、每集流程、字段语义、`goal_region` 规则、不变量。
