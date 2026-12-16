@@ -13,6 +13,7 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -528,6 +529,15 @@ def run_probe(
     return report
 
 
+def _format_log(text: str) -> str:
+    stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
+    return f"[{stamp}] {text}"
+
+
+def _log(text: str) -> None:
+    print(_format_log(text), flush=True)
+
+
 def record_session(
     machine: MachineConfig,
     *,
@@ -619,18 +629,12 @@ def record_session(
                 if not has_display
                 else "未安装 rerun-sdk（可执行 uv sync）"
             )
-            print(f"[display] {reason}，跳过 LeRobot Rerun 可视化", flush=True)
+            _log(f"[display] {reason}，跳过 LeRobot Rerun 可视化")
     elif display_data and not has_display:
-        print(
-            "[display] 警告：已请求 --display-data，但未检测到显示器（DISPLAY/WAYLAND_DISPLAY 为空）",
-            flush=True,
-        )
+        _log("[display] 警告：已请求 --display-data，但未检测到显示器（DISPLAY/WAYLAND_DISPLAY 为空）")
 
     if preview and not display_available():
-        print(
-            "[preview] 警告：已请求 --preview，但未检测到显示器（DISPLAY/WAYLAND_DISPLAY 为空或 OpenCV 无 GUI）",
-            flush=True,
-        )
+        _log("[preview] 警告：已请求 --preview，但未检测到显示器（DISPLAY/WAYLAND_DISPLAY 为空或 OpenCV 无 GUI）")
 
     features = build_dataset_features(
         (machine.external_camera.height, machine.external_camera.width),
@@ -669,14 +673,15 @@ def record_session(
     phase = {"mode": "idle"}
 
     def status(text: str) -> None:
-        print(text, flush=True)
+        line = _format_log(text)
+        print(line, flush=True)
         if live_preview is not None:
             live_preview.status = text
         if visualization_on:
             with contextlib.suppress(Exception):
                 import rerun as rr
 
-                rr.log("status", rr.TextLog(text))
+                rr.log("status", rr.TextLog(line))
 
     def _run_with_rerun_stream(fn: Callable[..., Any], *args: Any) -> Any:
         if not display_data:
@@ -909,7 +914,7 @@ def record_session(
         if live_preview is not None:
             live_preview.close()
             if live_preview.error:
-                print(f"[preview] 实时预览异常退出：{live_preview.error}", flush=True)
+                _log(f"[preview] 实时预览异常退出：{live_preview.error}")
         if listener is not None:
             listener.stop()
         if visualization_on:
@@ -923,7 +928,7 @@ def record_session(
                 if device.is_connected:
                     device.disconnect()
             except Exception as exc:  # noqa: BLE001
-                print(f"断开 {device} 时出错：{exc}", flush=True)
+                _log(f"断开 {device} 时出错：{exc}")
         conn.disconnect()
 
     return {

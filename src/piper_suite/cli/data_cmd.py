@@ -73,7 +73,8 @@ def _run_data_record(args: argparse.Namespace) -> int:
         print(json.dumps(plan, ensure_ascii=False, indent=2))
         return EXIT_OK
 
-    print(f"已保存 {result['accepted']}/{result['requested']} 集到 {result['root']}")
+    stamp_now = time.strftime("%Y-%m-%d %H:%M:%S")
+    print(f"[{stamp_now}] 已保存 {result['accepted']}/{result['requested']} 集到 {result['root']}")
     return EXIT_OK if result["accepted"] == result["requested"] else EXIT_VALIDATION
 
 

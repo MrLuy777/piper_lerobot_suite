@@ -634,7 +634,9 @@ def test_record_session_confirm_before_and_after_episode_with_hotkeys(tmp_path: 
     assert validate_dataset(tmp_path / "hotkey_ds", expect_episodes=1).ok
 
 
-def test_record_session_confirm_save_fn_callbacks(tmp_path: Path) -> None:
+def test_record_session_confirm_save_fn_callbacks(tmp_path: Path, capsys) -> None:
+    import re
+
     conn = _RealtimeConn("can0")
     ready_calls: list[str] = []
     confirm_calls: list[tuple[int, str, int]] = []
@@ -651,3 +653,9 @@ def test_record_session_confirm_save_fn_callbacks(tmp_path: Path) -> None:
     assert ready_calls == ["center", "center"]
     assert len(confirm_calls) == 2
     assert all(ep == 1 and goal == "center" and frames > 0 for ep, goal, frames in confirm_calls)
+
+    out_lines = [line for line in capsys.readouterr().out.splitlines() if line.strip()]
+    ts_pat = re.compile(r"^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}\] ")
+    assert any("READY ep 1/1" in line and ts_pat.match(line) for line in out_lines)
+    assert any("REC ep 1/1" in line and ts_pat.match(line) for line in out_lines)
+    assert any("CONFIRM ep 1/1" in line and ts_pat.match(line) for line in out_lines)
