@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import codecs
 import json
 import os
 import subprocess
+import sys
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -198,6 +200,44 @@ def _torch_info() -> dict[str, object]:
     return info
 
 
+def _run_and_tee(cmd: list[str], env: dict[str, str], log_path: Path) -> int:
+    """Run ``cmd``, streaming stdout/stderr chunks (including ``\\r`` bars) to console and ``log_path``."""
+    child_env = dict(env)
+    child_env.setdefault("PYTHONUNBUFFERED", "1")
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+    with log_path.open("w", encoding="utf-8", newline="") as log_file:
+        proc = subprocess.Popen(
+            cmd,
+            env=child_env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            bufsize=0,
+        )
+        assert proc.stdout is not None
+        fd = proc.stdout.fileno()
+        try:
+            while True:
+                chunk = os.read(fd, 4096)
+                if not chunk:
+                    break
+                text = decoder.decode(chunk)
+                if text:
+                    sys.stdout.write(text)
+                    sys.stdout.flush()
+                    log_file.write(text)
+                    log_file.flush()
+            tail = decoder.decode(b"", final=True)
+            if tail:
+                sys.stdout.write(tail)
+                sys.stdout.flush()
+                log_file.write(tail)
+                log_file.flush()
+            return int(proc.wait())
+        except KeyboardInterrupt:
+            proc.wait()
+            raise
+
+
 def run_training(
     config_path: Path | str,
     *,
@@ -252,15 +292,12 @@ def run_training(
     started_at = time.strftime("%Y-%m-%dT%H:%M:%S%z")
 
     if trainer_fn is None:
-        with train_log.open("w", encoding="utf-8") as log_file:
-            proc = subprocess.run(
-                ["lerobot-train", f"--config_path={resolved_path}"],
-                env=env,
-                stdout=log_file,
-                stderr=subprocess.STDOUT,
-                check=False,
-            )
-            exit_code = int(proc.returncode)
+        print(f"[train] 启动 lerobot-train，日志同步写入：{train_log}", flush=True)
+        exit_code = _run_and_tee(
+            ["lerobot-train", f"--config_path={resolved_path}"],
+            env,
+            train_log,
+        )
     else:
         exit_code = int(trainer_fn(resolved_path, env, train_log))
 
@@ -374,20 +411,8 @@ def run_smoke_training(
     env = dict(os.environ)
     env.pop("ACCELERATE_MIXED_PRECISION", None)
     if trainer_fn is None:
-        with train_log.open("w", encoding="utf-8") as log_file:
-            proc = subprocess.Popen(
-                cmd,
-                env=env,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                bufsize=1,
-            )
-            assert proc.stdout is not None
-            for line in proc.stdout:
-                print(line, end="", flush=True)
-                log_file.write(line)
-            exit_code = int(proc.wait())
+        print(f"[train-smoke] 启动 lerobot-train，日志同步写入：{train_log}", flush=True)
+        exit_code = _run_and_tee(cmd, env, train_log)
     else:
         exit_code = int(trainer_fn(cmd, env))
 

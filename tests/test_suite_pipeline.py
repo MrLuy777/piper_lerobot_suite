@@ -33,6 +33,7 @@ from piper_suite.pipeline.infer import FAILURE_MODES, resolve_control_fps, run_i
 from piper_suite.pipeline.recorder import AsyncVideoAndLogRecorder
 from piper_suite.pipeline.replay import run_replay
 from piper_suite.pipeline.train import (
+    _run_and_tee,
     resolve_mixed_precision,
     run_smoke_training,
     run_training,
@@ -380,3 +381,24 @@ def test_run_smoke_training_builds_command_and_invokes_trainer(tmp_path: Path) -
     assert "--batch_size=2" in seen_cmd
     assert f"--output_dir={out_dir / 'train_out'}" in seen_cmd
     assert (out_dir / "smoke_manifest.json").is_file()
+
+
+def test_run_and_tee_streams_progress_and_writes_log(tmp_path: Path, capsys) -> None:
+    import os
+    import sys
+
+    log_path = tmp_path / "train.log"
+    rc = _run_and_tee(
+        [
+            sys.executable,
+            "-c",
+            r"import sys; sys.stdout.write('\rTraining: 10%\rTraining: 100%\n'); sys.stderr.write('done\n')",
+        ],
+        dict(os.environ),
+        log_path,
+    )
+    assert rc == 0
+    captured = capsys.readouterr().out
+    saved = log_path.read_bytes().decode("utf-8")
+    assert "Training: 10%" in captured and "done" in captured
+    assert saved == captured
