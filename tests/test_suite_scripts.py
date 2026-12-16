@@ -44,6 +44,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
         "scripts/run/relabel.sh",
         "scripts/run/merge.sh",
         "scripts/run/train_act.sh",
+        "scripts/run/train_smolvla.sh",
         "scripts/run/train_smoke.sh",
         "scripts/run/eval_offline.sh",
         "scripts/run/replay.sh",

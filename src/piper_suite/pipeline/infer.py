@@ -74,6 +74,46 @@ def resolve_control_fps(fps_override: float | None, dataset_root: Path) -> float
     return fps
 
 
+def resolve_infer_task(
+    task_override: str | None,
+    dataset_root: Path,
+    runner: PolicyRunner,
+) -> str:
+    """Resolve the inference language ``task`` from CLI override or dataset metadata."""
+    if task_override is not None and task_override.strip():
+        return task_override.strip()
+
+    tasks_parquet = dataset_root / "meta" / "tasks.parquet"
+    if tasks_parquet.is_file():
+        import pyarrow.parquet as pq
+
+        table = pq.read_table(tasks_parquet)
+        tasks: list[str] = []
+        for col_name in ("task", "__index_level_0__"):
+            if col_name in table.column_names:
+                tasks = [str(v).strip() for v in table[col_name].to_pylist() if str(v).strip()]
+                break
+        unique_tasks = sorted(set(tasks))
+        if len(unique_tasks) == 1 and unique_tasks[0] != "mixed":
+            return unique_tasks[0]
+        if len(unique_tasks) > 1 and runner.uses_language_task:
+            raise ValidationError("多任务数据集进行 VLA 推理时必须通过 --task 指定目标自然语言指令")
+
+    spec_path = dataset_root / "meta" / "piper_collection.json"
+    if spec_path.is_file():
+        try:
+            spec = json.loads(spec_path.read_text(encoding="utf-8"))
+            spec_task = str(spec.get("task") or "").strip()
+            if spec_task and spec_task != "mixed":
+                return spec_task
+        except (OSError, json.JSONDecodeError):
+            pass
+
+    if runner.uses_language_task:
+        raise ValidationError("当前策略需要自然语言 task，请通过 --task 指定目标指令")
+    return ""
+
+
 def _resolve_limits_and_band(dataset_root: Path) -> tuple[list[tuple[float, float]], dict | None]:
     stats = json.loads((dataset_root / "meta" / "stats.json").read_text(encoding="utf-8"))
     limits = intersect_limits(envelope_from_stats(stats))
@@ -168,6 +208,7 @@ def _run_single_episode(
     band: dict | None,
     episode_labeler: Callable[[int, str], tuple[bool | None, str | None]] | None,
     failure_counts: dict[str, int],
+    task: str = "",
     mono: Callable[[], float],
     sleep: Callable[[float], None],
 ) -> dict[str, Any]:
@@ -217,7 +258,7 @@ def _run_single_episode(
                 break
 
             obs = _build_policy_observation(bundle.state, bundle.camera_frames)
-            pred = runner.predict(obs)
+            pred = runner.predict(obs, task=task)
             predict_times.append(pred.latency_ms)
             if pred.refilled:
                 refill_steps += 1
@@ -329,6 +370,7 @@ def run_inference(
     captures_dir: Path | str = "captures",
     layout: str = "",
     operator: str = "",
+    task: str | None = None,
     repo_root: Path | None = None,
     episode_labeler: Callable[[int, str], tuple[bool | None, str | None]] | None = None,
     runner_override: PolicyRunner | None = None,
@@ -354,6 +396,7 @@ def run_inference(
         device=device,
         n_action_steps=n_action_steps,
     )
+    resolved_task = resolve_infer_task(task, ds_root, runner)
     expected_cams = {name: (cfg.height, cfg.width) for name, cfg in robot.config.cameras.items()}
     contract_problems = runner.validate_contract(expected_cams)
     if contract_problems:
@@ -370,6 +413,7 @@ def run_inference(
             "checkpoint": str(ckpt_path),
             "dataset": str(ds_root),
             "policy_type": runner.policy_type,
+            "task": resolved_task,
             "fps": control_fps,
             "chunk_size": runner.chunk_size,
             "n_action_steps": runner.n_action_steps,
@@ -412,6 +456,7 @@ def run_inference(
                     band=band,
                     episode_labeler=episode_labeler,
                     failure_counts=failure_counts,
+                    task=resolved_task,
                     mono=mono,
                     sleep=sleep,
                 )
@@ -431,6 +476,7 @@ def run_inference(
         "created_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         "mode": mode,
         "policy_type": runner.policy_type,
+        "task": resolved_task,
         "checkpoint": str(ckpt_path),
         "dataset": str(ds_root),
         "device": str(runner.device),

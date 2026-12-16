@@ -44,6 +44,15 @@ class PolicyPrediction:
     refilled: bool
 
 
+def _extract_rename_map(preprocessor: Any) -> dict[str, str]:
+    """Extract ``rename_map`` from a loaded LeRobot preprocessor pipeline, if present."""
+    for step in getattr(preprocessor, "steps", ()) or ():
+        rmap = getattr(step, "rename_map", None)
+        if isinstance(rmap, Mapping) and rmap:
+            return {str(k): str(v) for k, v in rmap.items()}
+    return {}
+
+
 class PolicyRunner:
     """Unified wrapper around any LeRobot ``PreTrainedPolicy`` and processors."""
 
@@ -92,16 +101,6 @@ class PolicyRunner:
                 steps = int(chunk_size)
             cfg.n_action_steps = steps
 
-        if ds_meta is not None:
-            policy = make_policy(cfg, ds_meta=ds_meta)
-        else:
-            policy_cls = get_policy_class(cfg.type)
-            policy = policy_cls.from_pretrained(str(ckpt_path), config=cfg)
-            policy.to(torch_device)
-
-        policy.eval()
-        policy.reset()
-
         overrides = {"device_processor": {"device": torch_device.type}}
         pre, post = make_pre_post_processors(
             cfg,
@@ -109,6 +108,20 @@ class PolicyRunner:
             preprocessor_overrides=overrides,
             postprocessor_overrides=overrides,
         )
+        rename_map = _extract_rename_map(pre)
+
+        has_defined_features = bool(getattr(cfg, "input_features", None)) and bool(
+            getattr(cfg, "output_features", None)
+        )
+        if ds_meta is not None and not has_defined_features:
+            policy = make_policy(cfg, ds_meta=ds_meta, rename_map=rename_map or None)
+        else:
+            policy_cls = get_policy_class(cfg.type)
+            policy = policy_cls.from_pretrained(str(ckpt_path), config=cfg)
+            policy.to(torch_device)
+
+        policy.eval()
+        policy.reset()
         amp_flag = bool(getattr(cfg, "use_amp", False)) if use_amp is None else bool(use_amp)
         return cls(policy, pre, post, torch_device, use_amp=amp_flag)
 
@@ -128,37 +141,73 @@ class PolicyRunner:
     def input_features(self) -> dict[str, Any]:
         return dict(getattr(self.policy.config, "input_features", {}) or {})
 
+    @property
+    def rename_map(self) -> dict[str, str]:
+        return _extract_rename_map(self.preprocessor)
+
+    @property
+    def uses_language_task(self) -> bool:
+        if self.policy_type == "smolvla":
+            return True
+        return any(
+            hasattr(step, "tokenizer_name") or hasattr(step, "task_key")
+            for step in getattr(self.preprocessor, "steps", ()) or ()
+        )
+
     def validate_contract(
         self,
         expected_image_shapes: Mapping[str, tuple[int, int]] | None = None,
     ) -> list[str]:
         """Verify policy ``input_features`` matches the standard 3-way Piper contract."""
         features = self.input_features
+        rmap = self.rename_map
         expected_keys = {STATE_KEY, *IMAGE_KEYS}
+        mapped_expected = {rmap.get(k, k): k for k in expected_keys}
         problems: list[str] = []
 
-        missing = sorted(expected_keys - set(features))
-        extra = sorted(set(features) - expected_keys)
+        missing = sorted(
+            f"{orig_key} (映射为 {policy_key})" if policy_key != orig_key else orig_key
+            for policy_key, orig_key in mapped_expected.items()
+            if policy_key not in features
+        )
+        allow_empty_cams = bool(rmap) or int(getattr(self.policy.config, "empty_cameras", 0) or 0) > 0
+        extra = sorted(
+            key
+            for key in set(features) - set(mapped_expected)
+            if not (allow_empty_cams and key.startswith("observation.images."))
+        )
         if missing:
             problems.append(f"策略缺少标准输入特征：{', '.join(missing)}")
         if extra:
             problems.append(f"策略包含非标准输入特征（旧 8 路不兼容）：{', '.join(extra)}")
 
-        state_ft = features.get(STATE_KEY)
+        state_policy_key = rmap.get(STATE_KEY, STATE_KEY)
+        state_ft = features.get(state_policy_key)
         if state_ft is not None:
             state_shape = tuple(getattr(state_ft, "shape", None) or state_ft.get("shape", ()))
-            if state_shape != (ARM_DIM,):
+            max_state_dim = getattr(self.policy.config, "max_state_dim", None)
+            if max_state_dim is not None:
+                if len(state_shape) != 1 or state_shape[0] < 1 or state_shape[0] > int(max_state_dim):
+                    problems.append(
+                        f"{STATE_KEY} 维度 {state_shape} 超出 max_state_dim={max_state_dim} 范围"
+                    )
+            elif state_shape != (ARM_DIM,):
                 problems.append(f"{STATE_KEY} 维度应为 ({ARM_DIM},)，当前为 {state_shape}")
 
+        resizes_images = getattr(self.policy.config, "resize_imgs_with_padding", None) is not None
         if expected_image_shapes:
             for cam_name, (exp_h, exp_w) in expected_image_shapes.items():
-                key = cam_name if cam_name.startswith("observation.images.") else f"observation.images.{cam_name}"
-                ft = features.get(key)
+                raw_key = cam_name if cam_name.startswith("observation.images.") else f"observation.images.{cam_name}"
+                policy_key = rmap.get(raw_key, raw_key)
+                ft = features.get(policy_key)
                 if ft is None:
                     continue
                 shape = tuple(getattr(ft, "shape", None) or ft.get("shape", ()))
-                if shape not in {(3, exp_h, exp_w), (exp_h, exp_w, 3)}:
-                    problems.append(f"{key} 形状为 {shape}，与当前相机 {exp_h}x{exp_w} 不匹配")
+                if resizes_images:
+                    if len(shape) != 3 or 3 not in (shape[0], shape[2]):
+                        problems.append(f"{raw_key} 形状 {shape} 不是有效 3 通道图像")
+                elif shape not in {(3, exp_h, exp_w), (exp_h, exp_w, 3)}:
+                    problems.append(f"{raw_key} 形状为 {shape}，与当前相机 {exp_h}x{exp_w} 不匹配")
 
         return problems
 

@@ -120,12 +120,18 @@ def masked_chunk_l1(pred, target, mask) -> tuple[float, float]:
     return float((diff * mask).sum()), float(mask.sum() * diff.shape[-1])
 
 
-def _dataset_cache_key(cfg: Any, episodes: tuple[int, ...], delta_timestamps: dict | None) -> tuple:
+def _dataset_cache_key(
+    cfg: Any,
+    episodes: tuple[int, ...],
+    delta_timestamps: dict | None,
+    rename_map: dict[str, str] | None = None,
+) -> tuple:
     frozen_delta = tuple(
         (k, tuple(float(t) for t in v))
         for k, v in sorted((delta_timestamps or {}).items())
     )
-    return (tuple(episodes), frozen_delta, tuple(sorted((cfg.input_features or {}).keys())))
+    frozen_rename = tuple(sorted((rename_map or {}).items()))
+    return (tuple(episodes), frozen_delta, tuple(sorted((cfg.input_features or {}).keys())), frozen_rename)
 
 
 def _evaluate_group(
@@ -140,7 +146,14 @@ def _evaluate_group(
     from lerobot.utils.constants import ACTION
 
     cfg = runner.policy.config
-    keys = [*cfg.input_features, ACTION, "action_is_pad"]
+    reverse_rename = {policy_key: ds_key for ds_key, policy_key in runner.rename_map.items()}
+    ds_features = set(getattr(dataset, "features", {}) or {})
+    input_keys: list[str] = []
+    for feat_key in cfg.input_features:
+        ds_key = reverse_rename.get(feat_key, feat_key)
+        if (not ds_features or ds_key in ds_features) and ds_key not in input_keys:
+            input_keys.append(ds_key)
+    tensor_keys = [*input_keys, ACTION, "action_is_pad"]
     n_action_steps = runner.n_action_steps
 
     ep_col = [int(item) for item in dataset.hf_dataset["episode_index"]]
@@ -167,12 +180,14 @@ def _evaluate_group(
             ep_count = 0.0
             for start in range(0, len(indices), batch_size):
                 items = [dataset[i] for i in indices[start : start + batch_size]]
-                raw = {key: torch.stack([item[key] for item in items]) for key in keys}
+                raw: dict[str, Any] = {key: torch.stack([item[key] for item in items]) for key in tensor_keys}
+                if items and "task" in items[0]:
+                    raw["task"] = [str(item["task"]) for item in items]
                 processed = runner.preprocessor(raw)
 
                 if check_roundtrip and pos == 0 and start == 0:
                     roundtrip = float(
-                        (runner.postprocessor(processed[ACTION].cpu()) - raw[ACTION]).abs().max()
+                        (runner.postprocessor(processed[ACTION]).cpu() - raw[ACTION]).abs().max()
                     )
                     if roundtrip > 1e-4:
                         raise RuntimeFailure(
@@ -296,9 +311,9 @@ def run_offline_eval(
     ds_meta = LeRobotDatasetMetadata("local/eval", root=str(cfg.dataset.root))
     dataset_cache: dict[tuple, LeRobotDataset] = {}
 
-    def get_dataset(policy_cfg: Any, eps: tuple[int, ...]) -> LeRobotDataset:
-        deltas = resolve_delta_timestamps(policy_cfg, ds_meta)
-        key = _dataset_cache_key(policy_cfg, eps, deltas)
+    def get_dataset(policy_cfg: Any, eps: tuple[int, ...], rename_map: dict[str, str]) -> LeRobotDataset:
+        deltas = resolve_delta_timestamps(policy_cfg, ds_meta, rename_map=rename_map or None)
+        key = _dataset_cache_key(policy_cfg, eps, deltas, rename_map)
         if key not in dataset_cache:
             dataset_cache[key] = LeRobotDataset(
                 "local/eval",
@@ -322,7 +337,7 @@ def run_offline_eval(
                 "n_action_steps": runner.n_action_steps,
             }
 
-        eval_ds = get_dataset(policy_cfg, cfg.episodes)
+        eval_ds = get_dataset(policy_cfg, cfg.episodes, runner.rename_map)
         row: dict[str, Any] = {
             "checkpoint": ckpt,
             "loss": _evaluate_group(
@@ -334,7 +349,7 @@ def run_offline_eval(
             ),
         }
         if train_eps:
-            train_ds = get_dataset(policy_cfg, train_eps)
+            train_ds = get_dataset(policy_cfg, train_eps, runner.rename_map)
             row["loss_train"] = _evaluate_group(
                 runner,
                 train_ds,

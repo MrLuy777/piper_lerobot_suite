@@ -20,7 +20,13 @@ def register_pipeline_parsers(subparsers: argparse._SubParsersAction) -> None:
     train_p.add_argument("--config", required=True, type=Path)
     train_p.add_argument("--dataset-root", default=None)
     train_p.add_argument("--output-parent", default=None)
-    train_p.add_argument("--task-name", default=None)
+    train_p.add_argument(
+        "--train-task-name",
+        "--task-name",
+        dest="train_task_name",
+        default=None,
+        help="覆盖 YAML 的 experiment.train_task_name（仅用于输出目录与运行名）",
+    )
     train_p.add_argument("--steps", type=int, default=None)
     train_p.add_argument("--batch-size", type=int, default=None)
     train_p.add_argument("--precision", default=None, choices=("auto", "bf16", "fp16", "fp32"))
@@ -71,6 +77,11 @@ def register_pipeline_parsers(subparsers: argparse._SubParsersAction) -> None:
     inf_p.add_argument("--n-action-steps", type=int, default=None)
     inf_p.add_argument("--device", default="auto", choices=("auto", "cpu", "cuda"))
     inf_p.add_argument("--seed", type=int, default=1000)
+    inf_p.add_argument(
+        "--task",
+        default=None,
+        help="自然语言任务指令（SmolVLA 等语言条件模型使用；单任务数据集可自动推导）",
+    )
     inf_p.add_argument("--max-clip-streak", type=int, default=10)
     inf_p.add_argument("--predict-limit-ms", type=float, default=1000.0)
     inf_p.add_argument("--speed-mode", default="auto", choices=("auto", "fixed"))
@@ -99,7 +110,7 @@ def handle_train(args: argparse.Namespace) -> int:
         args.config,
         dataset_root_override=args.dataset_root,
         output_parent_override=args.output_parent,
-        task_name_override=args.task_name,
+        task_name_override=args.train_task_name,
         steps_override=args.steps,
         batch_size_override=args.batch_size,
         precision_override=args.precision,
@@ -253,6 +264,7 @@ def handle_infer(args: argparse.Namespace) -> int:
         layout=args.layout,
         operator=args.operator,
         repo_root=Path.cwd(),
+        task=args.task,
         episode_labeler=labeler if (args.label or args.no_label) else None,
         plan_only=args.plan,
     )

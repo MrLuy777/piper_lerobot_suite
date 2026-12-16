@@ -10,7 +10,7 @@ readme = "README.md"
 license = { text = "Apache-2.0" }
 requires-python = ">=3.12,<3.13"
 dependencies = [
-    "lerobot[training,hardware,viz]==0.7.1",
+    "lerobot[training,hardware,viz,smolvla]==0.7.1",
     "piper-sdk==0.7.0a1",
     "opencv-python>=4.11,<4.15",
     "numpy",

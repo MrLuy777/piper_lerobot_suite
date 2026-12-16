@@ -141,7 +141,7 @@ def prepare_training_run(
         bf16_supported=bf16_supported,
     )
 
-    out_dir = _unique_output_dir(cfg.output_parent, cfg.task_name)
+    out_dir = _unique_output_dir(cfg.output_parent, cfg.train_task_name)
     train_out = out_dir / "train_out"
     rendered = render_lerobot_train_config(
         cfg,
@@ -198,6 +198,11 @@ def _torch_info() -> dict[str, object]:
     if torch.cuda.is_available():
         info["gpu"] = torch.cuda.get_device_name(0)
     return info
+
+
+def _lerobot_train_bin() -> str:
+    candidate = Path(sys.executable).parent / "lerobot-train"
+    return str(candidate) if candidate.is_file() else "lerobot-train"
 
 
 def _run_and_tee(cmd: list[str], env: dict[str, str], log_path: Path) -> int:
@@ -264,7 +269,8 @@ def run_training(
     if plan_only:
         return {
             "plan_only": True,
-            "task_name": plan.config.task_name,
+            "train_task_name": plan.config.train_task_name,
+            "task_name": plan.config.train_task_name,
             "policy_type": plan.config.policy_type,
             "dataset_root": str(plan.config.dataset.root),
             "train_episodes": list(plan.split.train_episodes),
@@ -283,6 +289,9 @@ def run_training(
     )
 
     env = dict(os.environ)
+    for proxy_key in ("ALL_PROXY", "all_proxy"):
+        if str(env.get(proxy_key, "")).startswith("socks://"):
+            env.pop(proxy_key, None)
     if plan.accelerate_precision:
         env["ACCELERATE_MIXED_PRECISION"] = plan.accelerate_precision
     else:
@@ -294,7 +303,7 @@ def run_training(
     if trainer_fn is None:
         print(f"[train] 启动 lerobot-train，日志同步写入：{train_log}", flush=True)
         exit_code = _run_and_tee(
-            ["lerobot-train", f"--config_path={resolved_path}"],
+            [_lerobot_train_bin(), f"--config_path={resolved_path}"],
             env,
             train_log,
         )
@@ -305,7 +314,8 @@ def run_training(
 
     manifest = {
         "schema_version": 2,
-        "task_name": plan.config.task_name,
+        "train_task_name": plan.config.train_task_name,
+        "task_name": plan.config.train_task_name,
         "policy_type": plan.config.policy_type,
         "config": str(Path(config_path).resolve()),
         "resolved_config": str(resolved_path),
@@ -380,7 +390,7 @@ def run_smoke_training(
         resolved_device = "cuda" if torch.cuda.is_available() else "cpu"
 
     cmd = [
-        "lerobot-train",
+        _lerobot_train_bin(),
         f"--dataset.repo_id={ds_repo_id}",
         f"--dataset.root={root}",
         "--dataset.use_imagenet_stats=false",

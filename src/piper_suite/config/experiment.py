@@ -21,6 +21,7 @@ TRAIN_META_KEYS = frozenset(
     {
         "mode",
         "dataset_root",
+        "train_task_name",
         "task_name",
         "output_parent",
         "steps",
@@ -61,7 +62,7 @@ class TrainExperimentConfig:
     """Validated training experiment specification."""
 
     mode: str
-    task_name: str
+    train_task_name: str
     dataset: DatasetInfo
     output_parent: Path
     steps: int | None
@@ -73,9 +74,28 @@ class TrainExperimentConfig:
     lerobot_config: dict[str, Any] = field(default_factory=dict)
 
     @property
+    def task_name(self) -> str:
+        """Backward-compatible alias for ``train_task_name``."""
+        return self.train_task_name
+
+    @property
     def policy_type(self) -> str:
         policy = self.lerobot_config.get("policy") or {}
-        return str(policy.get("type") or "")
+        explicit = str(policy.get("type") or "").strip()
+        if explicit:
+            return explicit
+        raw_path = str(policy.get("path") or "").strip()
+        if raw_path:
+            cfg_file = Path(raw_path).expanduser() / "config.json"
+            if cfg_file.is_file():
+                try:
+                    data = json.loads(cfg_file.read_text(encoding="utf-8"))
+                    if data.get("type"):
+                        return str(data["type"])
+                except (OSError, json.JSONDecodeError):
+                    pass
+            return f"pretrained:{raw_path}"
+        return ""
 
 
 @dataclass(frozen=True)
@@ -202,12 +222,22 @@ def load_train_experiment(
     if mode not in TRAIN_MODES:
         raise ValidationError(f"{meta_key}.mode 只能是 {sorted(TRAIN_MODES)}，当前为 {mode!r}")
 
-    task_name = str(task_name_override or meta.get("task_name") or "").strip()
-    if not task_name:
-        raise ValidationError(f"{meta_key}.task_name 不能为空")
-    if not TASK_NAME_RE.match(task_name):
+    raw_train_task = meta.get("train_task_name")
+    legacy_task_name = meta.get("task_name")
+    if (
+        raw_train_task is not None
+        and legacy_task_name is not None
+        and str(raw_train_task).strip() != str(legacy_task_name).strip()
+    ):
         raise ValidationError(
-            f"{meta_key}.task_name 只允许字母、数字、下划线、点与连字符：{task_name}"
+            f"{meta_key} 不能同时指定不一致的 train_task_name ({raw_train_task!r}) 与 task_name ({legacy_task_name!r})"
+        )
+    train_task_name = str(task_name_override or raw_train_task or legacy_task_name or "").strip()
+    if not train_task_name:
+        raise ValidationError(f"{meta_key}.train_task_name 不能为空")
+    if not TASK_NAME_RE.match(train_task_name):
+        raise ValidationError(
+            f"{meta_key}.train_task_name 只允许字母、数字、下划线、点与连字符：{train_task_name}"
         )
 
     raw_dataset = str(dataset_root_override) if dataset_root_override else meta.get("dataset_root")
@@ -247,12 +277,14 @@ def load_train_experiment(
 
     lerobot_config = {k: copy.deepcopy(v) for k, v in raw.items() if k != meta_key}
     policy = lerobot_config.get("policy")
-    if not isinstance(policy, dict) or not str(policy.get("type") or "").strip():
-        raise ValidationError(f"{config_path} 缺少 policy.type")
+    if not isinstance(policy, dict) or not (
+        str(policy.get("type") or "").strip() or str(policy.get("path") or "").strip()
+    ):
+        raise ValidationError(f"{config_path} 缺少 policy.type 或 policy.path")
 
     return TrainExperimentConfig(
         mode=mode,
-        task_name=task_name,
+        train_task_name=train_task_name,
         dataset=dataset_info,
         output_parent=output_parent,
         steps=steps,
@@ -275,10 +307,16 @@ def render_lerobot_train_config(
     """Render a sanitized dict consumable by ``lerobot-train`` (no suite-only headers)."""
     rendered = copy.deepcopy(config.lerobot_config)
     policy = rendered.setdefault("policy", {})
+    if str(policy.get("path") or "").strip():
+        # LeRobot parser rejects having both policy.path and policy.type.
+        policy.pop("type", None)
+        raw_path = str(policy["path"]).strip()
+        if raw_path.startswith("~"):
+            policy["path"] = str(Path(raw_path).expanduser())
     policy["push_to_hub"] = False
 
     dataset = rendered.setdefault("dataset", {})
-    dataset["repo_id"] = config.task_name
+    dataset["repo_id"] = config.train_task_name
     dataset["root"] = str(config.dataset.root)
     dataset["episodes"] = list(train_episodes)
     dataset.setdefault("use_imagenet_stats", False)

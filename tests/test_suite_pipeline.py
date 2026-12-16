@@ -17,6 +17,7 @@ from lerobot.datasets.lerobot_dataset import LeRobotDatasetMetadata
 from lerobot.policies.act.configuration_act import ACTConfig
 from lerobot.policies.factory import make_policy, make_pre_post_processors
 
+from piper_suite.adapter.policy import PolicyRunner
 from piper_suite.adapter.robot import PiperFollower, PiperFollowerConfig
 from piper_suite.config.machine import CameraConfig
 from piper_suite.data.collect import (
@@ -28,8 +29,13 @@ from piper_suite.data.collect import (
 from piper_suite.errors import ValidationError
 from piper_suite.hardware.camera import CameraFrame
 from piper_suite.hardware.can import PiperConnection, RawArmFrame
-from piper_suite.pipeline.eval_offline import run_offline_eval
-from piper_suite.pipeline.infer import FAILURE_MODES, resolve_control_fps, run_inference
+from piper_suite.pipeline.eval_offline import _evaluate_group, run_offline_eval
+from piper_suite.pipeline.infer import (
+    FAILURE_MODES,
+    resolve_control_fps,
+    resolve_infer_task,
+    run_inference,
+)
 from piper_suite.pipeline.recorder import AsyncVideoAndLogRecorder
 from piper_suite.pipeline.replay import run_replay
 from piper_suite.pipeline.train import (
@@ -405,3 +411,75 @@ def test_run_and_tee_streams_progress_and_writes_log(tmp_path: Path, capsys) -> 
     saved = log_path.read_bytes().decode("utf-8")
     assert "Training: 10%" in captured and "done" in captured
     assert saved == captured
+
+
+def test_policy_runner_and_eval_and_infer_support_smolvla_rename_map_and_task(tmp_path: Path) -> None:
+    import torch
+
+    ds_root = _make_standard_dataset(tmp_path / "ds", episodes=1, frames_per_ep=4, fps=10)
+    pre_step = SimpleNamespace(
+        rename_map={
+            IMAGE_EXTERNAL_KEY: "observation.images.camera1",
+            IMAGE_WRIST_KEY: "observation.images.camera2",
+        },
+        tokenizer_name="local/smolvlm2",
+    )
+    fake_cfg = SimpleNamespace(
+        type="smolvla",
+        chunk_size=4,
+        n_action_steps=2,
+        max_state_dim=32,
+        empty_cameras=1,
+        resize_imgs_with_padding=(512, 512),
+        input_features={
+            STATE_KEY: PolicyFeature(type=FeatureType.STATE, shape=(6,)),
+            "observation.images.camera1": PolicyFeature(type=FeatureType.VISUAL, shape=(3, 256, 256)),
+            "observation.images.camera2": PolicyFeature(type=FeatureType.VISUAL, shape=(3, 256, 256)),
+            "observation.images.camera3": PolicyFeature(type=FeatureType.VISUAL, shape=(3, 256, 256)),
+            "observation.images.empty_camera_0": PolicyFeature(type=FeatureType.VISUAL, shape=(3, 480, 640)),
+        },
+    )
+    fake_policy = SimpleNamespace(
+        config=fake_cfg,
+        reset=lambda: None,
+        predict_action_chunk=lambda batch: batch["action"],
+    )
+    seen_raw: list[dict] = []
+
+    def fake_pre(raw):
+        seen_raw.append(raw)
+        return raw
+
+    runner = PolicyRunner(
+        fake_policy,
+        SimpleNamespace(steps=[pre_step], __call__=lambda _self, x: fake_pre(x)),
+        lambda x: x,
+        torch.device("cpu"),
+    )
+    runner.preprocessor = fake_pre
+    # Restore steps attribute on a callable wrapper so rename_map & uses_language_task work
+    class _Pre:
+        def __init__(self) -> None:
+            self.steps = [pre_step]
+
+        def __call__(self, raw):
+            return fake_pre(raw)
+
+    runner.preprocessor = _Pre()
+    assert runner.uses_language_task is True
+    assert runner.validate_contract({"external": (480, 640), "wrist": (480, 640)}) == []
+
+    fake_cfg.input_features["observation.state_raw"] = PolicyFeature(type=FeatureType.STATE, shape=(7,))
+    assert any("非标准输入特征" in msg for msg in runner.validate_contract())
+    del fake_cfg.input_features["observation.state_raw"]
+
+    assert resolve_infer_task(None, ds_root, runner) == "pickcube"
+    assert resolve_infer_task("Pick the red cube", ds_root, runner) == "Pick the red cube"
+
+    from lerobot.datasets.lerobot_dataset import LeRobotDataset
+
+    ds = LeRobotDataset("local/pipe_test", root=str(ds_root), delta_timestamps={"action": [0.0, 0.1, 0.2, 0.3]})
+    eval_res = _evaluate_group(runner, ds, (0,), batch_size=2, check_roundtrip=False)
+    assert eval_res["mean"] == 0.0
+    assert seen_raw and seen_raw[0]["task"] == ["pickcube", "pickcube"]
+    assert IMAGE_EXTERNAL_KEY in seen_raw[0] and "observation.images.camera3" not in seen_raw[0]

@@ -1,4 +1,4 @@
-# `piper-suite train`（`scripts/run/train_act.sh`）
+# `piper-suite train`（`scripts/run/train_act.sh` / `scripts/run/train_smolvla.sh`）
 
 校验数据集 → 计算分层切分 → 按设备能力解析混合精度 → 调用 `lerobot-train` → 生成不可变 `train_manifest.json`。
 
@@ -7,9 +7,12 @@
 ```bash
 piper-suite train --config configs/experiments/act_example.yaml \
   [--dataset-root <数据集根>] [--output-parent <运行父目录>] \
-  [--task-name <任务名>] [--steps N] [--batch-size N] \
+  [--train-task-name <运行名>] [--steps N] [--batch-size N] \
   [--precision auto|bf16|fp16|fp32] [--eval-config <eval.yaml>] [--plan]
 ```
+
+- 微调 SmolVLA 可传入 `configs/experiments/smolvla_example.yaml`（支持 `policy.path` 本地预训练权重与 `rename_map` 双相机映射）；
+- `--train-task-name`（兼容别名 `--task-name`）仅决定输出目录与 `repo_id`，不影响数据集内写入模型的自然语言 `task` 字段。
 
 ## 退出码
 

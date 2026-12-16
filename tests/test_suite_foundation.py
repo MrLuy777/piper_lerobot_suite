@@ -240,6 +240,61 @@ def test_train_experiment_supports_non_act_policy_and_layout_holdout(tmp_path: P
     assert cfg.holdout_goal_regions == ("right",)
 
 
+def test_train_experiment_supports_smolvla_template_and_pretrained_path(tmp_path: Path) -> None:
+    ds_root = _make_dummy_dataset(tmp_path, episodes=4)
+    pretrained = tmp_path / "smolvla_base"
+    pretrained.mkdir()
+    (pretrained / "config.json").write_text(json.dumps({"type": "smolvla"}), encoding="utf-8")
+
+    yaml_path = tmp_path / "smolvla.yaml"
+    yaml_path.write_text(
+        yaml.safe_dump(
+            {
+                "experiment": {
+                    "mode": "train",
+                    "train_task_name": "cube_smolvla",
+                    "dataset_root": str(ds_root),
+                    "output_parent": str(tmp_path / "runs"),
+                    "batch_size": 8,
+                    "precision": "bf16",
+                },
+                "rename_map": {
+                    "observation.images.external": "observation.images.camera1",
+                    "observation.images.wrist": "observation.images.camera2",
+                },
+                "policy": {
+                    "type": "smolvla",
+                    "path": str(pretrained),
+                    "device": "cuda",
+                    "empty_cameras": 1,
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    cfg = load_train_experiment(yaml_path)
+    assert cfg.train_task_name == "cube_smolvla"
+    assert cfg.policy_type == "smolvla"
+
+    rendered = render_lerobot_train_config(
+        cfg,
+        train_episodes=[0, 1],
+        output_dir=tmp_path / "runs" / "r1" / "train_out",
+        use_amp=True,
+    )
+    assert "type" not in rendered["policy"]
+    assert rendered["policy"]["path"] == str(pretrained)
+    assert rendered["rename_map"]["observation.images.external"] == "observation.images.camera1"
+    assert rendered["dataset"]["repo_id"] == "cube_smolvla"
+
+    tpl_cfg = load_train_experiment(
+        REPO_ROOT / "configs" / "experiments" / "smolvla_example.yaml",
+        dataset_root_override=ds_root,
+        output_parent_override=tmp_path / "runs",
+    )
+    assert tpl_cfg.train_task_name == "pickcube_smolvla"
+
+
 def test_eval_experiment_template_validates_with_overrides(tmp_path: Path) -> None:
     ds_root = _make_dummy_dataset(tmp_path, episodes=4)
     cfg = load_eval_experiment(

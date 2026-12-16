@@ -1,0 +1,50 @@
+# SmolVLA 微调实验配置模板（无本机私人路径）
+# 运行前请先执行 `python scripts/download_smolvla.py` 拉取本地权重，并复制本文件为 smolvla.local.yaml（已 gitignore）填入本机路径。
+
+experiment:
+  mode: train
+  # 仅用于输出目录与运行名（<output_parent>/<YYYYMMDD_HHMM>_<train_task_name>），不进模型；
+  # 真正送入 SmolVLA Tokenizer 的自然语言指令来自数据集每帧的 `task` 字段。
+  train_task_name: pickcube_smolvla
+  dataset_root: /path/to/vla_datasets/pickcube_demo
+  output_parent: /path/to/runs
+  steps: 10000
+  batch_size: 8
+  # 3090/Ampere 推荐 bf16，与 SmolVLM2 默认权重精度一致
+  precision: bf16
+  holdout_episodes: []
+  holdout_layout_ids: []
+  holdout_goal_regions: []
+
+# 将 Piper 双相机对齐 lerobot/smolvla_base 的 3 相机槽位（camera3 由 empty_cameras=1 补齐）
+rename_map:
+  observation.images.external: observation.images.camera1
+  observation.images.wrist: observation.images.camera2
+
+policy:
+  # 指向本地拉取的 smolvla_base 目录，离线微调不依赖 Hub 网络
+  path: /path/to/pretrained_models/smolvla_base
+  device: cuda
+  push_to_hub: false
+  empty_cameras: 1
+  chunk_size: 50
+  n_action_steps: 50
+  freeze_vision_encoder: true
+  train_expert_only: true
+  train_state_proj: true
+  optimizer_lr: 1.0e-4
+  optimizer_weight_decay: 1.0e-10
+  scheduler_warmup_steps: 1000
+  scheduler_decay_steps: 30000
+  scheduler_decay_lr: 2.5e-6
+
+dataset:
+  use_imagenet_stats: false
+
+num_workers: 4
+env_eval_freq: 0
+log_freq: 100
+save_freq: 1000
+
+trackio:
+  enable: false

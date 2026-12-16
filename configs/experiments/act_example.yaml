@@ -3,7 +3,9 @@
 
 experiment:
   mode: train
-  task_name: pickcube_demo
+  # 仅用于输出目录与运行名（<output_parent>/<YYYYMMDD_HHMM>_<train_task_name>），不进模型；
+  # 若使用 VLA/SmolVLA，进模型的是数据集中每帧的 task 字段。
+  train_task_name: pickcube_demo
   dataset_root: /path/to/datasets/pickcube_demo
   output_parent: /path/to/runs
   steps: 2400
