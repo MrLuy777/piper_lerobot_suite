@@ -600,20 +600,29 @@ def test_record_session_confirm_before_and_after_episode_with_hotkeys(tmp_path: 
         while "fn" not in captured_on_key:
             _time.sleep(0.01)
         send = captured_on_key["fn"]
-        # Episode 1: start with Enter, then discard/re-record with 'r', then start with Space and save with 's'
+        # Unmapped keys in READY must be ignored; 'n' starts episode 1, 'r' discards after recording
         _time.sleep(0.05)
-        send("enter")
+        for ignored in ("enter", "space", "right", "s", "r"):
+            send(ignored)
+        _time.sleep(0.02)
+        send("n")
         _time.sleep(0.35)
         send("r")
+        # Re-take episode 1: 'n' starts, finish early with 'n', unmapped 'n' in CONFIRM ignored, 's' saves
         _time.sleep(0.08)
-        send("space")
-        _time.sleep(0.35)
+        send("n")
+        _time.sleep(0.1)
+        send("n")
+        _time.sleep(0.05)
+        for ignored in ("enter", "space", "right", "n"):
+            send(ignored)
+        _time.sleep(0.02)
         send("s")
-        # Episode 2: start with Right, then abort without saving via Esc
+        # Episode 2: 'n' starts, then abort without saving via 'q'
         _time.sleep(0.08)
-        send("right")
+        send("n")
         _time.sleep(0.35)
-        send("esc")
+        send("q")
 
     t = threading.Thread(target=driver, daemon=True)
     t.start()

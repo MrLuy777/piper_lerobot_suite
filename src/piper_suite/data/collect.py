@@ -555,9 +555,9 @@ def record_session(
     """Record a teleoperated dataset with LeRobot's own ``record_loop``.
 
     By default, waits for a global hotkey confirmation before starting each episode
-    (``Right``/``Enter``/``Space``/``n`` to start, ``Esc``/``q`` to stop) and again
-    after each episode finishes (``Right``/``Enter``/``Space``/``s``/``n`` to save,
-    ``Left``/``r`` to discard and re-record, ``Esc``/``q`` to discard and stop),
+    (``n`` to start, ``q`` to stop), listens during recording (``n`` to finish early,
+    ``r`` to discard and re-record, ``q`` to stop), and waits again after each episode
+    (``s`` to save, ``r`` to discard and re-record, ``q`` to discard and stop),
     streaming live camera frames to Rerun while waiting.
     """
     from piper_suite.adapter.robot import PiperFollower, PiperFollowerConfig
@@ -733,28 +733,28 @@ def record_session(
             key = name.lower()
             mode = phase["mode"]
             if mode == "wait_start":
-                if key in ("right", "n", "enter", "space"):
+                if key == "n":
                     session_events["exit_early"] = True
-                elif key in ("esc", "q"):
+                elif key == "q":
                     apply_recording_control("esc", session_events)
             elif mode == "recording":
-                if key in ("right", "n"):
+                if key == "n":
                     apply_recording_control("right", session_events)
-                elif key in ("left", "r"):
+                elif key == "r":
                     apply_recording_control("left", session_events)
-                elif key in ("esc", "q"):
+                elif key == "q":
                     apply_recording_control("esc", session_events)
             elif mode == "confirm_save":
-                if key in ("right", "n", "enter", "space", "s"):
+                if key == "s":
                     session_events["exit_early"] = True
-                elif key in ("left", "r"):
+                elif key == "r":
                     apply_recording_control("left", session_events)
-                elif key in ("esc", "q"):
+                elif key == "q":
                     apply_recording_control("esc", session_events)
 
         key_listener = create_key_listener(
             on_key,
-            controls_help="right/enter/space=confirm, left/r=re-record, esc/q=quit",
+            controls_help="wait: n/q, rec: n/r/q, confirm: s/r/q",
         )
         return key_listener, session_events
 
@@ -807,9 +807,7 @@ def record_session(
             goal = goal_sequence[accepted]
             events["exit_early"] = False
             events["rerecord_episode"] = False
-            status(
-                f"READY ep {accepted + 1}/{episodes} target={goal}  [→/Enter/Space=开始  Esc/q=停止]"
-            )
+            status(f"READY ep {accepted + 1}/{episodes} target={goal}  [n=开始  q=停止]")
             if wait_ready_fn is not None:
                 _run_with_rerun_stream(wait_ready_fn, episodes, goal)
             elif confirm_episodes and listener is not None:
@@ -820,7 +818,7 @@ def record_session(
 
             events["exit_early"] = False
             events["rerecord_episode"] = False
-            status(f"REC ep {accepted + 1}/{episodes} target={goal}  [→/n=结束  ←/r=重录  Esc/q=停止]")
+            status(f"REC ep {accepted + 1}/{episodes} target={goal}  [n=结束  r=重录  q=停止]")
             quality.discard_episode()
             phase["mode"] = "recording"
             armed["on"] = True
@@ -857,7 +855,7 @@ def record_session(
             elif confirm_episodes and listener is not None:
                 status(
                     f"CONFIRM ep {accepted + 1}/{episodes} target={goal} ({quality.buffered_frames} frames)  "
-                    "[→/Enter/s=采用  ←/r=重录  Esc/q=放弃并停止]"
+                    "[s=采用  r=重录  q=放弃并停止]"
                 )
                 _wait_hotkey("confirm_save")
                 if events["stop_recording"]:
@@ -897,7 +895,7 @@ def record_session(
 
             if reset_seconds > 0 and accepted < episodes and not events["stop_recording"]:
                 next_goal = goal_sequence[accepted]
-                status(f"RESET ({reset_seconds:g}s) next target={next_goal}  [→/n=跳过]")
+                status(f"RESET ({reset_seconds:g}s) next target={next_goal}  [n=跳过  q=停止]")
                 phase["mode"] = "recording"
                 try:
                     loop(with_dataset=False, seconds=reset_seconds)
