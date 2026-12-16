@@ -22,8 +22,9 @@ scripts/run/train_smoke.sh captures/20261210_1530_pickcube --steps 5 --device cp
 | `--device <设备>` | 训练设备（`auto` / `cpu` / `cuda`），默认 `cpu`；没有 CUDA 时不要传 `cuda` |
 | `--batch-size <N>` | batch size，默认 `2` |
 | `--repo-id <id>` | 数据集 repo id，默认 `local/smoke_<数据集目录名>`，只用于本地读取 |
-| `--output-dir <目录>` | 输出目录，默认 `<captures-dir>/train_smoke_<YYYYmmdd_HHMMSS>` |
-| `--captures-dir <目录>` | 默认暂存根目录，默认 `captures` |
+| `--output-dir <目录>` | 输出目录，默认 `<output-parent>/train_smoke_<YYYYmmdd_HHMMSS>` |
+| `--output-parent <目录>` | 默认输出父目录，默认 `runs` |
+| `--captures-dir <目录>` | 兼容旧参数别名，如传入则覆盖 `--output-parent` |
 | `--plan` | 仅校验数据集并打印将要执行的 `lerobot-train` 命令，不实际启动训练 |
 | `-h, --help` | 显示帮助并退出 |
 

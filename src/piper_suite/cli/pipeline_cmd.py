@@ -34,7 +34,8 @@ def register_pipeline_parsers(subparsers: argparse._SubParsersAction) -> None:
     smoke_p.add_argument("--batch-size", type=int, default=2)
     smoke_p.add_argument("--repo-id", default=None)
     smoke_p.add_argument("--output-dir", default=None, type=Path)
-    smoke_p.add_argument("--captures-dir", default="captures")
+    smoke_p.add_argument("--output-parent", default="runs")
+    smoke_p.add_argument("--captures-dir", default=None)
     smoke_p.add_argument("--plan", action="store_true")
 
     eval_p = subparsers.add_parser("eval-offline", help="离线多维度开环误差评估")
@@ -122,6 +123,7 @@ def handle_train_smoke(args: argparse.Namespace) -> int:
         batch_size=args.batch_size,
         repo_id=args.repo_id,
         output_dir=args.output_dir,
+        output_parent=args.output_parent,
         captures_dir=args.captures_dir,
         plan_only=args.plan,
     )

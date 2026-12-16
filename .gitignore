@@ -10,6 +10,9 @@ __pycache__/
 captures/*
 !captures/.gitkeep
 
+# 训练与烟测本地输出目录
+runs/
+
 # 外源临时区：只保留来源
 ext/*
 !ext/SOURCES.md

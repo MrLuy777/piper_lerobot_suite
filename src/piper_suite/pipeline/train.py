@@ -350,7 +350,8 @@ def run_smoke_training(
     batch_size: int = 2,
     repo_id: str | None = None,
     output_dir: Path | str | None = None,
-    captures_dir: Path | str = "captures",
+    output_parent: Path | str = "runs",
+    captures_dir: Path | str | None = None,
     plan_only: bool = False,
     trainer_fn: Callable[[list[str], dict[str, str]], int] | None = None,
 ) -> dict[str, Any]:
@@ -364,10 +365,11 @@ def run_smoke_training(
     _validate_training_dataset(root)
 
     stamp = time.strftime("%Y%m%d_%H%M%S")
+    parent_dir = captures_dir if captures_dir is not None else output_parent
     out = (
         Path(output_dir).expanduser().resolve()
         if output_dir is not None
-        else Path(captures_dir).expanduser().resolve() / f"train_smoke_{stamp}"
+        else Path(parent_dir).expanduser().resolve() / f"train_smoke_{stamp}"
     )
     train_out = out / "train_out"
     ds_repo_id = repo_id or f"local/smoke_{root.name}"

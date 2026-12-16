@@ -356,6 +356,9 @@ def test_run_smoke_training_builds_command_and_invokes_trainer(tmp_path: Path) -
     ds_root = _make_standard_dataset(tmp_path / "ds", episodes=1, frames_per_ep=4, fps=10)
     out_dir = tmp_path / "smoke_out"
 
+    default_plan = run_smoke_training(ds_root, steps=10, device="cpu", plan_only=True)
+    assert Path(default_plan["output_dir"]).parent == Path("runs").resolve()
+
     plan = run_smoke_training(ds_root, steps=10, device="cpu", output_dir=out_dir, plan_only=True)
     assert plan["plan_only"] is True
     assert "--steps=10" in plan["command"]
