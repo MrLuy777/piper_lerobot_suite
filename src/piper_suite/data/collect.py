@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import concurrent.futures
+import importlib.util
 import json
+import os
 import shutil
+import sys
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -533,8 +536,8 @@ def record_session(
     fps: int,
     episode_seconds: float,
     reset_seconds: float = 10.0,
-    preview: bool | None = None,
-    display_data: bool = False,
+    preview: bool = False,
+    display_data: bool | None = None,
     dry_run: bool = False,
     connection_factory: Callable[[str], PiperConnection] = PiperConnection,
     robot_factory: Callable | None = None,
@@ -602,14 +605,24 @@ def record_session(
     teleop_cfg = PiperLeaderConfig(can_interface=machine.can_interface)
     teleop = (teleop_factory or (lambda cfg, c: PiperLeader(cfg, connection=c)))(teleop_cfg, conn)
 
-    if preview is None:  # auto: on when a GUI display is available
-        preview = display_available()
-        if not preview:
-            print(
-                "[preview] 未检测到可用显示器（DISPLAY/WAYLAND_DISPLAY 为空或 OpenCV 无 GUI），跳过实时预览",
-                flush=True,
+    has_display = bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+    if display_data is None:  # auto: on when GUI display and rerun-sdk are available
+        has_rerun = importlib.util.find_spec("rerun") is not None
+        display_data = has_display and has_rerun
+        if not display_data:
+            reason = (
+                "未检测到可用显示器（DISPLAY/WAYLAND_DISPLAY 为空）"
+                if not has_display
+                else "未安装 rerun-sdk（可执行 uv sync）"
             )
-    elif preview and not display_available():
+            print(f"[display] {reason}，跳过 LeRobot Rerun 可视化", flush=True)
+    elif display_data and not has_display:
+        print(
+            "[display] 警告：已请求 --display-data，但未检测到显示器（DISPLAY/WAYLAND_DISPLAY 为空）",
+            flush=True,
+        )
+
+    if preview and not display_available():
         print(
             "[preview] 警告：已请求 --preview，但未检测到显示器（DISPLAY/WAYLAND_DISPLAY 为空或 OpenCV 无 GUI）",
             flush=True,
@@ -683,10 +696,19 @@ def record_session(
             live_preview = LivePreview(robot.grabbers, fps=30.0)
             live_preview.start()
         if display_data:
-            from lerobot.utils.visualization_utils import init_visualization
+            from lerobot.utils.visualization_utils import (
+                init_visualization,
+                log_visualization_data,
+            )
+
+            bin_dir = str(Path(sys.executable).parent)
+            path_parts = os.environ.get("PATH", "").split(os.pathsep)
+            if bin_dir not in path_parts:
+                os.environ["PATH"] = f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}"
 
             init_visualization("rerun", session_name="recording")
             visualization_on = True
+            log_visualization_data("rerun", observation=robot.get_observation())
 
         wait_ready_fn(episodes, goal_sequence[0])
         if events is None:

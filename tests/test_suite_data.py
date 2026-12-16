@@ -422,6 +422,7 @@ def _record_kwargs(tmp_path: Path, conn, *, name: str, goals: list[str], events:
         "episode_seconds": 0.3,
         "reset_seconds": 0.1,
         "preview": False,
+        "display_data": False,
         "connection_factory": lambda _can: conn,
         "robot_factory": robot_factory,
         "dataset_factory": dataset_factory,
@@ -534,3 +535,14 @@ def test_passive_follower_never_writes_can_and_rejects_execute(tmp_path: Path) -
     robot2._connected = True
     with pytest.raises(ValidationError, match="passive_follow"):
         robot2.send_action(action)
+
+
+def test_record_session_auto_display_data_respects_display_env(tmp_path: Path, monkeypatch) -> None:
+    conn = _RealtimeConn("can0")
+    kwargs = _record_kwargs(tmp_path, conn, name="disp_ds", goals=["center"], events=_new_events())
+    del kwargs["display_data"]
+
+    monkeypatch.delenv("DISPLAY", raising=False)
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    res = record_session(**kwargs)
+    assert res["accepted"] == 1
