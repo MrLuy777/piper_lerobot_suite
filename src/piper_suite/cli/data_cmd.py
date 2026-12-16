@@ -63,6 +63,7 @@ def _run_data_record(args: argparse.Namespace) -> int:
         fps=fps,
         episode_seconds=episode_seconds,
         reset_seconds=args.reset_seconds,
+        confirm_episodes=not bool(args.no_confirm),
         display_data=False if args.no_display_data else (True if args.display_data else None),
         preview=bool(args.preview) and not bool(args.no_preview),
         dry_run=bool(args.dry_run),
@@ -92,7 +93,8 @@ def register_data_parser(subparsers: argparse._SubParsersAction) -> None:
     rec_p.add_argument("--episodes", type=int, default=None)
     rec_p.add_argument("--episode-seconds", type=float, default=None)
     rec_p.add_argument("--fps", type=int, default=None)
-    rec_p.add_argument("--reset-seconds", type=float, default=10.0, help="每集之间的复位时间（秒），期间不写数据")
+    rec_p.add_argument("--reset-seconds", type=float, default=0.0, help="每集保存后的定时复位时长（秒），默认 0（使用每集前后按键确认）")
+    rec_p.add_argument("--no-confirm", action="store_true", help="跳过每集开始前与结束后的按键确认")
     rec_p.add_argument("--display-data", action="store_true", help="强制开启 LeRobot Rerun 可视化（默认检测到显示器时自动开启）")
     rec_p.add_argument("--no-display-data", action="store_true", help="关闭 LeRobot Rerun 可视化")
     rec_p.add_argument("--preview", action="store_true", help="开启 OpenCV 拼帧预览（默认关闭）")

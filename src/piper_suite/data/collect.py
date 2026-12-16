@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import concurrent.futures
+import contextlib
 import importlib.util
 import json
 import os
@@ -13,6 +14,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 from lerobot.datasets.lerobot_dataset import LeRobotDataset
@@ -536,7 +538,8 @@ def record_session(
     goal_sequence: list[str],
     fps: int,
     episode_seconds: float,
-    reset_seconds: float = 10.0,
+    reset_seconds: float = 0.0,
+    confirm_episodes: bool | None = None,
     preview: bool = False,
     display_data: bool | None = None,
     dry_run: bool = False,
@@ -546,14 +549,16 @@ def record_session(
     dataset_factory: Callable[..., LeRobotDataset] | None = None,
     record_loop_fn: Callable | None = None,
     wait_ready_fn: Callable[[int, str], None] | None = None,
+    confirm_save_fn: Callable[[int, str, int], str] | None = None,
     events: dict[str, bool] | None = None,
 ) -> dict:
     """Record a teleoperated dataset with LeRobot's own ``record_loop``.
 
-    Same control flow as ``lerobot-record``: record -> reset phase -> save, with
-    keyboard controls (Right/n: next, Left/r: re-record, Esc/q: stop). The leader arm is
-    a ``PiperLeader`` teleoperator and the follower is a passive ``PiperFollower`` (the
-    hardware link drives the follower; nothing is written to CAN).
+    By default, waits for a global hotkey confirmation before starting each episode
+    (``Right``/``Enter``/``Space``/``n`` to start, ``Esc``/``q`` to stop) and again
+    after each episode finishes (``Right``/``Enter``/``Space``/``s``/``n`` to save,
+    ``Left``/``r`` to discard and re-record, ``Esc``/``q`` to discard and stop),
+    streaming live camera frames to Rerun while waiting.
     """
     from piper_suite.adapter.robot import PiperFollower, PiperFollowerConfig
     from piper_suite.adapter.teleop import PiperLeader, PiperLeaderConfig
@@ -594,10 +599,8 @@ def record_session(
 
     if record_loop_fn is None:
         from lerobot.scripts.lerobot_record import record_loop as record_loop_fn
-    if wait_ready_fn is None:
-
-        def wait_ready_fn(total: int, goal: str) -> None:
-            input(f"\n共 {total} 集，第 1 集 target={goal}。摆好场景后按回车开始采集: ")
+    if confirm_episodes is None:
+        confirm_episodes = events is None
 
     conn = connection_factory(machine.can_interface)
     robot_cfg = PiperFollowerConfig.from_machine_config(machine, execute=False)
@@ -663,11 +666,97 @@ def record_session(
     writer: EpisodeWriter | None = None
     accepted = 0
     visualization_on = False
+    phase = {"mode": "idle"}
 
     def status(text: str) -> None:
         print(text, flush=True)
         if live_preview is not None:
             live_preview.status = text
+        if visualization_on:
+            with contextlib.suppress(Exception):
+                import rerun as rr
+
+                rr.log("status", rr.TextLog(text))
+
+    def _run_with_rerun_stream(fn: Callable[..., Any], *args: Any) -> Any:
+        if not display_data:
+            return fn(*args)
+        from lerobot.utils.visualization_utils import log_visualization_data
+
+        stop_pre_viz = threading.Event()
+        viz_period = 1.0 / max(min(float(fps), 20.0), 5.0)
+
+        def _stream() -> None:
+            failures = 0
+            while not stop_pre_viz.wait(viz_period):
+                try:
+                    log_visualization_data("rerun", observation=robot.get_observation())
+                    failures = 0
+                except Exception:  # noqa: BLE001
+                    failures += 1
+                    if failures >= 5:
+                        break
+
+        thread = threading.Thread(target=_stream, name="rerun-pre-preview", daemon=True)
+        thread.start()
+        try:
+            return fn(*args)
+        finally:
+            stop_pre_viz.set()
+            thread.join(timeout=2.0)
+
+    def _wait_hotkey(mode: str) -> None:
+        phase["mode"] = mode
+
+        def _wait() -> None:
+            while not events["exit_early"] and not events["stop_recording"]:
+                time.sleep(0.03)
+
+        try:
+            _run_with_rerun_stream(_wait)
+        finally:
+            phase["mode"] = "idle"
+
+    def _init_session_keys():
+        from lerobot.utils.keyboard_input import (
+            apply_recording_control,
+            create_key_listener,
+        )
+
+        session_events = {
+            "exit_early": False,
+            "rerecord_episode": False,
+            "stop_recording": False,
+        }
+
+        def on_key(name: str) -> None:
+            key = name.lower()
+            mode = phase["mode"]
+            if mode == "wait_start":
+                if key in ("right", "n", "enter", "space"):
+                    session_events["exit_early"] = True
+                elif key in ("esc", "q"):
+                    apply_recording_control("esc", session_events)
+            elif mode == "recording":
+                if key in ("right", "n"):
+                    apply_recording_control("right", session_events)
+                elif key in ("left", "r"):
+                    apply_recording_control("left", session_events)
+                elif key in ("esc", "q"):
+                    apply_recording_control("esc", session_events)
+            elif mode == "confirm_save":
+                if key in ("right", "n", "enter", "space", "s"):
+                    session_events["exit_early"] = True
+                elif key in ("left", "r"):
+                    apply_recording_control("left", session_events)
+                elif key in ("esc", "q"):
+                    apply_recording_control("esc", session_events)
+
+        key_listener = create_key_listener(
+            on_key,
+            controls_help="right/enter/space=confirm, left/r=re-record, esc/q=quit",
+        )
+        return key_listener, session_events
 
     def loop(*, with_dataset: bool, seconds: float) -> None:
         record_loop_fn(
@@ -711,56 +800,40 @@ def record_session(
             visualization_on = True
             log_visualization_data("rerun", observation=robot.get_observation())
 
-        if display_data:
-            stop_pre_viz = threading.Event()
-            viz_period = 1.0 / max(min(float(fps), 20.0), 5.0)
-
-            def _stream_until_ready() -> None:
-                failures = 0
-                while not stop_pre_viz.wait(viz_period):
-                    try:
-                        log_visualization_data("rerun", observation=robot.get_observation())
-                        failures = 0
-                    except Exception:  # noqa: BLE001
-                        failures += 1
-                        if failures >= 5:
-                            break
-
-            pre_viz_thread = threading.Thread(
-                target=_stream_until_ready,
-                name="rerun-pre-preview",
-                daemon=True,
-            )
-            pre_viz_thread.start()
-            try:
-                wait_ready_fn(episodes, goal_sequence[0])
-            finally:
-                stop_pre_viz.set()
-                pre_viz_thread.join(timeout=2.0)
-        else:
-            wait_ready_fn(episodes, goal_sequence[0])
         if events is None:
-            from lerobot.utils.keyboard_input import init_keyboard_listener
-
-            listener, events = init_keyboard_listener()
+            listener, events = _init_session_keys()
 
         while accepted < episodes and not events["stop_recording"]:
             goal = goal_sequence[accepted]
-            status(f"REC ep {accepted + 1}/{episodes} target={goal}  [Right=结束 Left=重录 Esc=停止]")
+            events["exit_early"] = False
+            events["rerecord_episode"] = False
+            status(
+                f"READY ep {accepted + 1}/{episodes} target={goal}  [→/Enter/Space=开始  Esc/q=停止]"
+            )
+            if wait_ready_fn is not None:
+                _run_with_rerun_stream(wait_ready_fn, episodes, goal)
+            elif confirm_episodes and listener is not None:
+                _wait_hotkey("wait_start")
+
+            if events["stop_recording"]:
+                break
+
+            events["exit_early"] = False
+            events["rerecord_episode"] = False
+            status(f"REC ep {accepted + 1}/{episodes} target={goal}  [→/n=结束  ←/r=重录  Esc/q=停止]")
             quality.discard_episode()
+            phase["mode"] = "recording"
             armed["on"] = True
             try:
                 loop(with_dataset=True, seconds=episode_seconds)
             finally:
                 armed["on"] = False
+                phase["mode"] = "idle"
 
-            if not events["stop_recording"] and (
-                accepted < episodes - 1 or events["rerecord_episode"]
-            ):
-                next_goal = goal_sequence[min(accepted + (0 if events["rerecord_episode"] else 1), episodes - 1)]
-                status(f"RESET ({reset_seconds:g}s) next target={next_goal}  [Right=跳过]")
-                loop(with_dataset=False, seconds=reset_seconds)
-
+            if events["stop_recording"]:
+                dataset.clear_episode_buffer()
+                quality.discard_episode()
+                break
             if events["rerecord_episode"]:
                 status("重录本集")
                 events["rerecord_episode"] = False
@@ -771,6 +844,44 @@ def record_session(
             if quality.buffered_frames == 0:
                 dataset.clear_episode_buffer()
                 continue
+
+            events["exit_early"] = False
+            events["rerecord_episode"] = False
+            if confirm_save_fn is not None:
+                status(
+                    f"CONFIRM ep {accepted + 1}/{episodes} target={goal} ({quality.buffered_frames} frames)"
+                )
+                decision = _run_with_rerun_stream(
+                    confirm_save_fn, accepted + 1, goal, quality.buffered_frames
+                )
+            elif confirm_episodes and listener is not None:
+                status(
+                    f"CONFIRM ep {accepted + 1}/{episodes} target={goal} ({quality.buffered_frames} frames)  "
+                    "[→/Enter/s=采用  ←/r=重录  Esc/q=放弃并停止]"
+                )
+                _wait_hotkey("confirm_save")
+                if events["stop_recording"]:
+                    decision = "stop"
+                elif events["rerecord_episode"]:
+                    decision = "rerecord"
+                else:
+                    decision = "save"
+            else:
+                decision = "save"
+
+            events["exit_early"] = False
+            events["rerecord_episode"] = False
+            if decision == "stop":
+                dataset.clear_episode_buffer()
+                quality.discard_episode()
+                break
+            if decision == "rerecord":
+                status("重录本集")
+                dataset.clear_episode_buffer()
+                quality.discard_episode()
+                continue
+            if decision != "save":
+                raise ValidationError(f"未知确认结果：{decision!r}（仅支持 save/rerecord/stop）")
 
             dataset.save_episode()
             writer._saved_episodes = accepted
@@ -783,6 +894,15 @@ def record_session(
                 task=task,
             )
             accepted += 1
+
+            if reset_seconds > 0 and accepted < episodes and not events["stop_recording"]:
+                next_goal = goal_sequence[accepted]
+                status(f"RESET ({reset_seconds:g}s) next target={next_goal}  [→/n=跳过]")
+                phase["mode"] = "recording"
+                try:
+                    loop(with_dataset=False, seconds=reset_seconds)
+                finally:
+                    phase["mode"] = "idle"
     except KeyboardInterrupt:
         if dataset is not None:
             dataset.clear_episode_buffer()

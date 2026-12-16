@@ -569,3 +569,76 @@ def test_record_session_streams_rerun_while_waiting_ready(tmp_path: Path, monkey
     res = record_session(**kwargs)
     assert res["accepted"] == 1
     assert len(logged) >= 3
+
+
+def test_record_session_confirm_before_and_after_episode_with_hotkeys(tmp_path: Path, monkeypatch) -> None:
+    import threading
+    import time as _time
+
+    import lerobot.utils.keyboard_input as ki
+
+    captured_on_key = {}
+
+    class _FakeListener:
+        def stop(self) -> None:
+            return None
+
+    def fake_create_key_listener(on_key, **_kwargs):
+        captured_on_key["fn"] = on_key
+        return _FakeListener()
+
+    monkeypatch.setattr(ki, "create_key_listener", fake_create_key_listener)
+
+    conn = _RealtimeConn("can0")
+    kwargs = _record_kwargs(tmp_path, conn, name="hotkey_ds", goals=["left", "right"], events=_new_events())
+    del kwargs["events"]
+    del kwargs["wait_ready_fn"]
+    kwargs["reset_seconds"] = 0.0
+    kwargs["episode_seconds"] = 0.25
+
+    def driver() -> None:
+        while "fn" not in captured_on_key:
+            _time.sleep(0.01)
+        send = captured_on_key["fn"]
+        # Episode 1: start with Enter, then discard/re-record with 'r', then start with Space and save with 's'
+        _time.sleep(0.05)
+        send("enter")
+        _time.sleep(0.35)
+        send("r")
+        _time.sleep(0.08)
+        send("space")
+        _time.sleep(0.35)
+        send("s")
+        # Episode 2: start with Right, then abort without saving via Esc
+        _time.sleep(0.08)
+        send("right")
+        _time.sleep(0.35)
+        send("esc")
+
+    t = threading.Thread(target=driver, daemon=True)
+    t.start()
+    res = record_session(**kwargs)
+    t.join(timeout=2.0)
+
+    assert res["accepted"] == 1
+    assert res["requested"] == 2
+    assert validate_dataset(tmp_path / "hotkey_ds", expect_episodes=1).ok
+
+
+def test_record_session_confirm_save_fn_callbacks(tmp_path: Path) -> None:
+    conn = _RealtimeConn("can0")
+    ready_calls: list[str] = []
+    confirm_calls: list[tuple[int, str, int]] = []
+    decisions = iter(["rerecord", "save"])
+
+    kwargs = _record_kwargs(tmp_path, conn, name="cb_ds", goals=["center"], events=_new_events())
+    kwargs["wait_ready_fn"] = lambda _total, goal: ready_calls.append(goal)
+    kwargs["confirm_save_fn"] = lambda ep, goal, frames: (
+        confirm_calls.append((ep, goal, frames)) or next(decisions)
+    )
+
+    res = record_session(**kwargs)
+    assert res["accepted"] == 1
+    assert ready_calls == ["center", "center"]
+    assert len(confirm_calls) == 2
+    assert all(ep == 1 and goal == "center" and frames > 0 for ep, goal, frames in confirm_calls)
