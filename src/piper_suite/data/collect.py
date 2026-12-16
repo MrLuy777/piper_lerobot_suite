@@ -8,6 +8,7 @@ import json
 import os
 import shutil
 import sys
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -710,7 +711,34 @@ def record_session(
             visualization_on = True
             log_visualization_data("rerun", observation=robot.get_observation())
 
-        wait_ready_fn(episodes, goal_sequence[0])
+        if display_data:
+            stop_pre_viz = threading.Event()
+            viz_period = 1.0 / max(min(float(fps), 20.0), 5.0)
+
+            def _stream_until_ready() -> None:
+                failures = 0
+                while not stop_pre_viz.wait(viz_period):
+                    try:
+                        log_visualization_data("rerun", observation=robot.get_observation())
+                        failures = 0
+                    except Exception:  # noqa: BLE001
+                        failures += 1
+                        if failures >= 5:
+                            break
+
+            pre_viz_thread = threading.Thread(
+                target=_stream_until_ready,
+                name="rerun-pre-preview",
+                daemon=True,
+            )
+            pre_viz_thread.start()
+            try:
+                wait_ready_fn(episodes, goal_sequence[0])
+            finally:
+                stop_pre_viz.set()
+                pre_viz_thread.join(timeout=2.0)
+        else:
+            wait_ready_fn(episodes, goal_sequence[0])
         if events is None:
             from lerobot.utils.keyboard_input import init_keyboard_listener
 

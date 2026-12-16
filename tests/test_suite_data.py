@@ -546,3 +546,26 @@ def test_record_session_auto_display_data_respects_display_env(tmp_path: Path, m
     monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
     res = record_session(**kwargs)
     assert res["accepted"] == 1
+
+
+def test_record_session_streams_rerun_while_waiting_ready(tmp_path: Path, monkeypatch) -> None:
+    import time as _time
+
+    import lerobot.scripts.lerobot_record as lr
+    import lerobot.utils.visualization_utils as vu
+
+    logged: list[dict] = []
+    stub_log = lambda mode, observation=None, **kw: logged.append({"mode": mode, "obs": observation})
+    monkeypatch.setattr(vu, "init_visualization", lambda *a, **kw: None)
+    monkeypatch.setattr(vu, "shutdown_visualization", lambda *a, **kw: None)
+    monkeypatch.setattr(vu, "log_visualization_data", stub_log)
+    monkeypatch.setattr(lr, "log_visualization_data", stub_log)
+
+    conn = _RealtimeConn("can0")
+    kwargs = _record_kwargs(tmp_path, conn, name="stream_ds", goals=["center"], events=_new_events())
+    kwargs["display_data"] = True
+    kwargs["wait_ready_fn"] = lambda _total, _goal: _time.sleep(0.3)
+
+    res = record_session(**kwargs)
+    assert res["accepted"] == 1
+    assert len(logged) >= 3
