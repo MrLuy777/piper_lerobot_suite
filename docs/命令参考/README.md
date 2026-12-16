@@ -20,7 +20,6 @@
 | `piper-suite data record`（[run-record](run-record.md)） | 只读采集标准 3 路数据集 | 01/03 正式采集 |
 | `piper-suite check dataset`（[check-dataset](check-dataset.md)） | 数据集完整性与强制标注校验 | 01/04 校验与归档 |
 | `piper-suite data promote`（[run-promote](run-promote.md)） | 数据集归档 | 01/04 校验与归档 |
-| `piper-suite data relabel`（[run-relabel](run-relabel.md)） | 创建副本并改写自然语言 `task` | 01/06 多数据集合并 |
 | `piper-suite data merge`（[run-merge](run-merge.md)） | 多数据集合并并重建注解 | 01/06 多数据集合并 |
 | `piper-suite data split`（[data-split](data-split.md)） | 按索引 / `layout_id` / `goal_region` 分层切分 | 02/02 正式训练 |
 | `piper-suite train`（[run-train-act](run-train-act.md) / `train_smolvla.sh`） | 基于 YAML 实验配置的正式训练（ACT / SmolVLA） | 02/02 正式训练 |

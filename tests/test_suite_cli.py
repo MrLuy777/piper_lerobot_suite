@@ -153,23 +153,6 @@ def test_cli_data_validate_split_merge_plan_and_promote_dry_run(tmp_path: Path) 
         cli_main(
             [
                 "data",
-                "relabel",
-                str(ds1),
-                "--out",
-                str(archive / "relabeled"),
-                "--task",
-                "Pick up the red cube and place it in the yellow box",
-                "--data-task-name",
-                "PickCube2Box",
-                "--plan",
-            ]
-        )
-        == EXIT_OK
-    )
-    assert (
-        cli_main(
-            [
-                "data",
                 "promote",
                 str(ds1),
                 "--data-dir",

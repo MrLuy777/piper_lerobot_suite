@@ -22,7 +22,6 @@ from piper_suite.data.collect import (
     write_collection_spec,
 )
 from piper_suite.data.merge import merge_datasets
-from piper_suite.data.relabel import copy_and_relabel_dataset
 from piper_suite.data.split import compute_split
 from piper_suite.data.validate import validate_dataset
 from piper_suite.errors import RuntimeFailure, ValidationError
@@ -727,54 +726,31 @@ def test_record_session_and_promote_separate_task_and_data_task_name(tmp_path: P
     assert promoted.is_dir()
 
 
-def test_copy_and_relabel_and_merge_multitask_with_glob(tmp_path: Path) -> None:
-    """老数据集副本重标后与新数据集格式完全对齐，且支持通配符批量合并多语言 task。"""
-    old_root = _create_dataset(
-        tmp_path / "old" / "20261216_1829_PickCube2Box_RedCube",
-        repo_id="local/PickCube2Box_old",
-        task="PickCube2Box",
-        layout_id="RedCube",
-        goals=["center", "center"],
-    )
+def test_merge_multitask_with_glob(tmp_path: Path) -> None:
+    """支持通配符批量合并多自然语言 task 数据集并保留各自标注。"""
     vla_dir = tmp_path / "vla_datasets"
     vla_dir.mkdir()
-    relabeled_root = vla_dir / "20261216_1829_PickCube2Box_RedCube"
     red_prompt = "Pick up the red cube and place it in the yellow box"
-
-    plan = copy_and_relabel_dataset(old_root, relabeled_root, task=red_prompt, plan_only=True)
-    assert plan["task"] == red_prompt
-    assert plan["data_task_name"] == "PickCube2Box"
-    assert not relabeled_root.exists()
-
-    relabel_res = copy_and_relabel_dataset(old_root, relabeled_root, task=red_prompt)
-    assert relabel_res["total_episodes"] == 2
-    assert validate_dataset(relabeled_root, expect_episodes=2).ok
-
-    # Original dataset must remain untouched.
-    assert LeRobotDataset(repo_id="local/PickCube2Box_old", root=old_root)[0]["task"] == "PickCube2Box"
-    reloaded_relabeled = LeRobotDataset(repo_id="local/PickCube2Box_old", root=relabeled_root)
-    assert reloaded_relabeled[0]["task"] == red_prompt
-    assert reloaded_relabeled[3]["task"] == red_prompt
-
-    rel_spec = json.loads((relabeled_root / "meta" / "piper_collection.json").read_text(encoding="utf-8"))
-    assert rel_spec["task"] == red_prompt
-    assert rel_spec["data_task_name"] == "PickCube2Box"
-    rel_ep = json.loads(
-        (relabeled_root / "meta" / "piper_episodes.jsonl").read_text(encoding="utf-8").splitlines()[0]
-    )
-    assert rel_ep["task"] == red_prompt
-    assert rel_ep["data_task_name"] == "PickCube2Box"
-
     blue_prompt = "Pick up the blue cube and place it in the left box"
+
     conn = _RealtimeConn("can0")
-    new_root = vla_dir / "20261216_2030_PickBlueCube_BlueCube"
-    kwargs = _record_kwargs(tmp_path, conn, name="unused", goals=["left"], events=_new_events())
-    kwargs["root"] = new_root
-    kwargs["repo_id"] = "local/PickBlueCube_new"
-    kwargs["task"] = blue_prompt
-    kwargs["data_task_name"] = "PickBlueCube"
-    kwargs["layout_id"] = "BlueCube"
-    record_session(**kwargs)
+    red_root = vla_dir / "20261216_1829_PickCube2Box_RedCube"
+    red_kwargs = _record_kwargs(tmp_path, conn, name="unused", goals=["center", "center"], events=_new_events())
+    red_kwargs["root"] = red_root
+    red_kwargs["repo_id"] = "local/PickCube2Box_red"
+    red_kwargs["task"] = red_prompt
+    red_kwargs["data_task_name"] = "PickCube2Box"
+    red_kwargs["layout_id"] = "RedCube"
+    record_session(**red_kwargs)
+
+    blue_root = vla_dir / "20261216_2030_PickBlueCube_BlueCube"
+    blue_kwargs = _record_kwargs(tmp_path, conn, name="unused", goals=["left"], events=_new_events())
+    blue_kwargs["root"] = blue_root
+    blue_kwargs["repo_id"] = "local/PickBlueCube_blue"
+    blue_kwargs["task"] = blue_prompt
+    blue_kwargs["data_task_name"] = "PickBlueCube"
+    blue_kwargs["layout_id"] = "BlueCube"
+    record_session(**blue_kwargs)
 
     merged_root = tmp_path / "merged_vla"
     merged_res = merge_datasets([str(vla_dir / "*")], merged_root, data_task_name="PickCubeVLA")
@@ -784,13 +760,11 @@ def test_copy_and_relabel_and_merge_multitask_with_glob(tmp_path: Path) -> None:
     assert validate_dataset(merged_root, expect_episodes=3).ok
 
     reloaded_merged = LeRobotDataset(repo_id=merged_res["repo_id"], root=merged_root)
-    ep_tasks = {
-        ep_idx: reloaded_merged[start_idx]["task"]
-        for ep_idx, start_idx in ((0, 0), (1, 3), (2, 6))
-    }
-    assert ep_tasks[0] == red_prompt
-    assert ep_tasks[1] == red_prompt
-    assert ep_tasks[2] == blue_prompt
+    ep_tasks: dict[int, str] = {}
+    for idx in range(len(reloaded_merged)):
+        sample = reloaded_merged[idx]
+        ep_tasks.setdefault(int(sample["episode_index"]), str(sample["task"]))
+    assert ep_tasks == {0: red_prompt, 1: red_prompt, 2: blue_prompt}
 
     merged_spec = json.loads((merged_root / "meta" / "piper_collection.json").read_text(encoding="utf-8"))
     assert merged_spec["task"] == "mixed"
