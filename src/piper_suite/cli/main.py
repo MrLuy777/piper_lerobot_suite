@@ -7,6 +7,7 @@ import sys
 from collections.abc import Sequence
 
 from piper_suite import __version__
+from piper_suite.cli.camera_cmd import handle_camera, register_camera_parser
 from piper_suite.cli.check_cmd import handle_check, register_check_parser
 from piper_suite.cli.data_cmd import handle_data, register_data_parser
 from piper_suite.cli.pipeline_cmd import (
@@ -30,6 +31,7 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command", metavar="<command>")
     register_check_parser(subparsers)
     register_pose_parser(subparsers)
+    register_camera_parser(subparsers)
     register_data_parser(subparsers)
     register_pipeline_parsers(subparsers)
     return parser
@@ -45,6 +47,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         args = parser.parse_args(args_list)
         if args.command == "check":
             return handle_check(args)
+        if args.command == "camera":
+            return handle_camera(args)
         if args.command == "pose":
             return handle_pose(args)
         if args.command == "data":

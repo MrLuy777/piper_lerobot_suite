@@ -14,7 +14,7 @@ A4_MM = (210, 297)
 
 
 def mm(v):
-    return int(round(v / 25.4 * DPI))
+    return round(v / 25.4 * DPI)
 
 
 def main():

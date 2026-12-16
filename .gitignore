@@ -26,3 +26,6 @@ configs/cameras.toml
 configs/machine.toml
 configs/**/*.local.yaml
 configs/*.local.yaml
+
+# 本机固定相机基准（一套设备一份）
+configs/camera_reference/

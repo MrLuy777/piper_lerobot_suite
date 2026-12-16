@@ -17,6 +17,7 @@ _LAYERS = {
     "test_00_env.py": "环境层：装错/装重/被遮蔽，与代码无关",
     "test_suite_foundation.py": "基础契约层：specs/errors/configs schema 或路径解析被改坏",
     "test_suite_hardware.py": "硬件隔离层：CAN/相机只读连接、安全限幅或硬件自检逻辑被改坏",
+    "test_suite_camera_ref.py": "相机基准层：ArUco 基准登记、偏移估计与分级判定被改坏",
     "test_suite_adapter.py": "适配器层：PiperFollower 8路观测/安全包络/动作夹紧被改坏",
     "test_suite_data.py": "数据层：3路同步/LeRobot v3.0 写入/校验/合并/切分被改坏",
     "test_suite_pipeline.py": "流程层：训练/烟测/离线评估/回放/推理主链路被改坏",

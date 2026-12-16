@@ -31,6 +31,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
         "scripts/check/config.sh",
         "scripts/check/can.sh",
         "scripts/check/camera.sh",
+        "scripts/check/camera_ref_register.sh",
+        "scripts/check/camera_ref_check.sh",
         "scripts/check/state.sh",
         "scripts/check/probe.sh",
         "scripts/check/dataset.sh",

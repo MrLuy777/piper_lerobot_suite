@@ -11,6 +11,8 @@
 | `piper-suite check config`（[check-config](check-config.md)） | `machine.toml` 配置与设备节点校验 | 00/03 硬件信息 |
 | `piper-suite check can`（[check-can](check-can.md)） | CAN 链路检查 | 00/04 CAN 链路 |
 | `piper-suite check camera`（[check-camera](check-camera.md)） | 单从臂纯相机独立取图与 skew 检查 | 00/03 / 03/02 |
+| `piper-suite camera register-ref`（[camera-register-ref](camera-register-ref.md)） | 登记固定外部相机的 ArUco 基准 | 01/05 固定相机位姿校准 |
+| `piper-suite camera check-ref`（[camera-check-ref](camera-check-ref.md)） | 外部相机偏移检测与实时叠加预览 | 01/05 固定相机位姿校准 |
 | `piper-suite check state`（[check-state](check-state.md)） | 从臂状态检查（只读） | 03/02 单从臂接入 |
 | `piper-suite pose`（[run-pose](run-pose.md)） | 姿态查看 / 下发目标 / 失能 / 保持 | 03/02 单从臂接入 |
 | `piper-suite check probe`（[check-probe](check-probe.md)） | 冒烟检查（四路 CAN + 两路相机） | 01/01 冒烟 |
