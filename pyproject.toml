@@ -8,20 +8,23 @@ version = "0.2.0"
 description = "AgileX Piper × LeRobot suite for collection, training, evaluation, replay, and rollout"
 readme = "README.md"
 license = { text = "Apache-2.0" }
-requires-python = ">=3.11,<3.12"
+requires-python = ">=3.12,<3.13"
 dependencies = [
-    "lerobot==0.4.4",
+    "lerobot[training,hardware]==0.7.1",
     "piper-sdk==0.7.0a1",
-    "opencv-python-headless",
+    "opencv-python>=4.11,<4.15",
     "numpy",
     "pyarrow",
     "pyyaml",
     "torch>=2.2.1,<2.11",
     "torchvision>=0.21,<0.26",
+    # torchcodec 不声明 torch 依赖，必须与 torch 配对：torch 2.10 ↔ torchcodec 0.10
+    "torchcodec>=0.10,<0.11",
 ]
 
 [project.optional-dependencies]
-preview = ["opencv-python>=4.11,<5"]
+# LeRobot 原生可视化（lerobot-record --display_data / piper-suite data record --display-data）
+viz = ["lerobot[viz]==0.7.1"]
 
 # dev 组：`uv sync` 默认会安装它（不是 extra，是 uv 的 dependency-groups）
 [dependency-groups]
@@ -42,6 +45,16 @@ testpaths = ["tests"]
 # CUDA 12.9 轮子。torch 2.10.0 / torchvision 0.25.0 与原先版本一一对应，
 # 只换 CUDA 标签，不动版本。驱动 595 及以上可直接跑（驱动自带向下兼容）。
 # 注意：cu130 索引里没有 torch 2.10.0，要上 CUDA 13 必须同时改 torch 版本。
+# lerobot 依赖 opencv-python-headless（无 GUI，cv2.imshow 不可用）。这里整体替换为带 Qt 的
+# opencv-python，实时预览窗口开箱即用；两者共用 cv2 目录，不能同时装。
+[tool.uv]
+# 仅支持 Linux x86_64（CUDA 12.9 + torchcodec 0.10 轮子只有这个平台）
+environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]
+override-dependencies = [
+    "opencv-python-headless; sys_platform == 'never'",
+    "opencv-python>=4.11,<4.15",
+]
+
 [[tool.uv.index]]
 name = "pytorch-cu129"
 url = "https://download.pytorch.org/whl/cu129"

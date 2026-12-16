@@ -12,7 +12,7 @@
 ## 最短路径
 
 ```bash
-bash scripts/setup.sh && source scripts/activate.sh  # 00/01 一键安装（预览加 --preview）
+bash scripts/setup.sh && source scripts/activate.sh  # 00/01 一键安装（默认含实时预览依赖）
 piper-suite check env --strict-tools                 # 环境与工具链严格检查
 piper-suite check config --machine configs/machine.toml
 piper-suite check can
@@ -27,7 +27,7 @@ piper-suite data promote <root>
 | 入口 | 角色 | 说明 |
 |---|---|---|
 | `piper-suite` | 统一 Python CLI | 所有诊断、摆位、采集、训练、评估、回放、推理的唯一实现入口 |
-| `scripts/setup.sh` | 一键安装脚本 | 按需 `apt` 安装系统工具链、同步 Python 3.11 `.venv` 并自检 |
+| `scripts/setup.sh` | 一键安装脚本 | 按需 `apt` 安装系统工具链、同步 Python 3.12 `.venv` 并自检 |
 | `scripts/activate.sh` | 环境入口（`source`） | 清空 `PYTHONPATH`、隔离外部 venv、前置 `.venv/bin` |
 | `scripts/check/*.sh` / `scripts/run/*.sh` | 向后兼容薄转发 | 直接转发至 `piper-suite`，不在现场脚本中绑定 `pytest` |
 

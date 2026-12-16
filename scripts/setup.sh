@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
 # docs: docs/命令参考/setup.md
-# 一键安装系统工具链（ip/candump/v4l2-ctl/ffmpeg）、Python 3.11 .venv 依赖并执行环境自检。
+# 一键安装系统工具链（ip/candump/v4l2-ctl/ffmpeg）、Python 3.12 .venv 依赖并执行环境自检。
 set -euo pipefail
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 # shellcheck disable=SC1091
 source "$REPO/scripts/lib.sh"
 
-PREVIEW=0
 USE_APT=1
 RUN_CHECK=1
 DRY_RUN=0
@@ -18,12 +17,11 @@ usage() {
 
 一键配置运行环境：
   1) 检查并用 apt 按需安装 iproute2 / can-utils / v4l-utils / ffmpeg
-  2) 调用 uv sync 创建 Python 3.11 .venv 并安装项目依赖（含 PyTorch CUDA 12.9）
+  2) 调用 uv sync 创建 Python 3.12 .venv 并安装项目依赖（含 PyTorch CUDA 12.9）
   3) 若缺少 configs/machine.toml，从 configs/machine.example.toml 初始化模板
   4) 执行 piper-suite check env 自检
 
 选项：
-  --preview       额外安装 preview extra（opencv-python，用于 --preview 预览弹窗）
   --no-apt        跳过 apt 系统工具链安装（仅同步 Python 依赖并做非严格工具检查）
   --skip-check    安装完成后跳过 piper-suite check env
   --dry-run       仅打印将执行的步骤与命令，不改动系统或环境
@@ -35,10 +33,6 @@ EOF
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        --preview)
-            PREVIEW=1
-            shift
-            ;;
         --no-apt)
             USE_APT=0
             shift
@@ -133,11 +127,8 @@ if [[ -z "$UV_BIN" ]]; then
 fi
 
 sync_args=(sync)
-if ((PREVIEW)); then
-    sync_args+=(--extra preview)
-fi
 
-say "同步 Python 3.11 虚拟环境（preview=$PREVIEW）..."
+say "同步 Python 3.12 虚拟环境..."
 if ((DRY_RUN)); then
     printf '[dry-run] (cd %q && env -u PYTHONPATH -u VIRTUAL_ENV %q' "$REPO" "$UV_BIN"
     printf ' %q' "${sync_args[@]}"

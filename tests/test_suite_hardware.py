@@ -358,3 +358,32 @@ def test_pose_target_from_dataset_show_goto_release_hold(tmp_path) -> None:
 
         hold_pose(conn, sleep=lambda _: None)
         assert arm._enabled is True
+
+
+def test_live_preview_refreshes_without_sample_capture():
+    import time as _t
+
+    import numpy as _np
+
+    from piper_suite.hardware.camera import CameraFrame, LivePreview
+
+    class _G:
+        def __init__(self):
+            import threading
+
+            self._lock = threading.Lock()
+            self._frame = CameraFrame(_np.zeros((48, 64, 3), _np.uint8), _t.time(), 1)
+
+    shown = []
+    lp = LivePreview(
+        {"external": _G(), "wrist": _G()},
+        fps=100,
+        show_fn=lambda t, img: shown.append(img.shape),
+        wait_key_fn=lambda ms: _t.sleep(0.005),
+        close_fn=lambda t: None,
+    )
+    lp.status = "READY"
+    lp.start()
+    _t.sleep(0.1)
+    lp.close()
+    assert len(shown) >= 2 and shown[0] == (48, 128, 3) and lp.error is None

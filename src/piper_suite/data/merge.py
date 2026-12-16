@@ -207,7 +207,7 @@ def merge_datasets(
             "schema": sources[0].info.get("codebase_version"),
         }
 
-    from lerobot.datasets.dataset_tools import aggregate_datasets
+    from lerobot.datasets.aggregate import aggregate_datasets
 
     partial = resolved_out.parent / f".{resolved_out.name}.partial-{os.getpid()}"
     if partial.exists() or partial.is_symlink():

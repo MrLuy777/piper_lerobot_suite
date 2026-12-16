@@ -86,7 +86,14 @@ class PiperConnection:
         self.interface = interface_factory(can_name=can_interface)
         self._connected = False
 
+    @property
+    def is_connected(self) -> bool:
+        return self._connected
+
     def connect(self) -> None:
+        """Open the bus once; repeated calls (shared by robot + teleoperator) are no-ops."""
+        if self._connected:
+            return
         self.interface.ConnectPort(piper_init=False)
         self._connected = True
 

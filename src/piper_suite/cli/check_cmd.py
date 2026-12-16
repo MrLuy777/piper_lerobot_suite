@@ -28,16 +28,16 @@ def _print_report(report) -> int:
 def _run_check_env(strict_tools: bool) -> int:
     results: list[tuple[str, bool, str]] = []
 
-    py_ok = sys.version_info[:2] == (3, 11)
-    results.append(("python==3.11", py_ok, sys.version.split()[0]))
+    py_ok = sys.version_info[:2] == (3, 12)
+    results.append(("python==3.12", py_ok, sys.version.split()[0]))
 
     try:
         import lerobot
 
         lr_ver = getattr(lerobot, "__version__", "")
-        results.append(("lerobot==0.4.4", lr_ver == "0.4.4", lr_ver))
+        results.append(("lerobot==0.7.1", lr_ver == "0.7.1", lr_ver))
     except Exception as exc:  # noqa: BLE001
-        results.append(("lerobot==0.4.4", False, str(exc)))
+        results.append(("lerobot==0.7.1", False, str(exc)))
 
     spec = importlib.util.find_spec("piper_suite")
     suite_ok = spec is not None and spec.origin is not None

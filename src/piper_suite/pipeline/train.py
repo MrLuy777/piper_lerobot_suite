@@ -353,7 +353,7 @@ def run_smoke_training(
         f"--batch_size={batch_size}",
         "--num_workers=0",
         "--save_checkpoint=false",
-        "--wandb.enable=false",
+        "--trackio.enable=false",
     ]
     if plan_only:
         return {

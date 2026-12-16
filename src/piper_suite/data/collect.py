@@ -17,17 +17,16 @@ from piper_suite.config.machine import MachineConfig
 from piper_suite.errors import RuntimeFailure, ValidationError
 from piper_suite.hardware.camera import (
     CameraFrame,
-    CameraPreview,
+    LivePreview,
     OpenCVCamera,
-    ThreadedCameraGrabber,
     check_camera_skew,
-    read_cameras_parallel,
-    warmup_cameras,
+    display_available,
 )
 from piper_suite.hardware.can import PiperConnection, RawArmFrame
 from piper_suite.specs import (
     ACTION_KEY,
     ARM_NAMES,
+    CAMERA_NAMES,
     IMAGE_EXTERNAL_KEY,
     IMAGE_WRIST_KEY,
     STATE_KEY,
@@ -171,6 +170,45 @@ def probe_snapshot(
     }
 
 
+def bundle_to_sample(bundle) -> SynchronizedSample:
+    """Convert a follower ``ObservationBundle`` into quality telemetry (leader fallback aware)."""
+    from piper_suite.adapter.teleop import resolve_action
+
+    arm = bundle.arm_frame
+    resolved = resolve_action(arm)
+    host = bundle.host_time_s
+    frames = bundle.camera_frames
+    return SynchronizedSample(
+        state=bundle.state,
+        action=np.asarray(resolved.action, dtype=np.float32),
+        images={name: frame.image for name, frame in frames.items()},
+        stream_age_s=np.asarray(
+            [
+                host - arm.state_joint_timestamp,
+                host - arm.state_gripper_timestamp,
+                host - resolved.joint_timestamp,
+                host - resolved.gripper_timestamp,
+            ],
+            dtype=np.float32,
+        ),
+        camera_age_s=np.asarray(
+            [host - frames[name].timestamp for name in ("external", "wrist")],
+            dtype=np.float32,
+        ),
+        stream_hz=np.asarray(
+            [
+                arm.state_joint_hz,
+                arm.state_gripper_hz,
+                resolved.joint_hz,
+                resolved.gripper_hz,
+            ],
+            dtype=np.float32,
+        ),
+        camera_skew_s=bundle.camera_skew_s,
+        host_timestamp=float(host),
+    )
+
+
 @dataclass
 class QualityTracker:
     """Accumulates per-episode and dataset-wide telemetry written to ``meta/piper_quality.json``."""
@@ -180,6 +218,14 @@ class QualityTracker:
 
     def record_sample(self, sample: SynchronizedSample) -> None:
         self._episode_buf.append(sample)
+
+    def record_bundle(self, bundle) -> None:
+        """Record telemetry from a ``PiperFollower`` observation bundle."""
+        self._episode_buf.append(bundle_to_sample(bundle))
+
+    @property
+    def buffered_frames(self) -> int:
+        return len(self._episode_buf)
 
     def discard_episode(self) -> None:
         self._episode_buf.clear()
@@ -273,7 +319,6 @@ class EpisodeWriter:
             robot_type="piper",
             use_videos=use_videos,
             image_writer_threads=4,
-            vcodec="h264",
         )
         return cls(dataset, root_path)
 
@@ -487,19 +532,28 @@ def record_session(
     goal_sequence: list[str],
     fps: int,
     episode_seconds: float,
-    preview: bool = False,
+    reset_seconds: float = 10.0,
+    preview: bool | None = None,
+    display_data: bool = False,
     dry_run: bool = False,
-    use_grabber: bool | None = None,
     connection_factory: Callable[[str], PiperConnection] = PiperConnection,
-    camera_factory: Callable = OpenCVCamera.from_config,
-    writer_factory: Callable[..., EpisodeWriter] = EpisodeWriter.create,
-    wait_ready_fn: Callable[[int, int, str], None] | None = None,
-    confirm_save_fn: Callable[[], str] | None = None,
-    clock: Callable[[], float] = time.time,
-    mono: Callable[[], float] = time.monotonic,
-    sleep: Callable[[float], None] = time.sleep,
+    robot_factory: Callable | None = None,
+    teleop_factory: Callable | None = None,
+    dataset_factory: Callable[..., LeRobotDataset] | None = None,
+    record_loop_fn: Callable | None = None,
+    wait_ready_fn: Callable[[int, str], None] | None = None,
+    events: dict[str, bool] | None = None,
 ) -> dict:
-    """Record a read-only demonstration dataset session with injectable I/O hooks."""
+    """Record a teleoperated dataset with LeRobot's own ``record_loop``.
+
+    Same control flow as ``lerobot-record``: record -> reset phase -> save, with
+    keyboard controls (Right/n: next, Left/r: re-record, Esc/q: stop). The leader arm is
+    a ``PiperLeader`` teleoperator and the follower is a passive ``PiperFollower`` (the
+    hardware link drives the follower; nothing is written to CAN).
+    """
+    from piper_suite.adapter.robot import PiperFollower, PiperFollowerConfig
+    from piper_suite.adapter.teleop import PiperLeader, PiperLeaderConfig
+
     episodes = len(goal_sequence)
     plan = {
         "can": machine.can_interface,
@@ -510,6 +564,7 @@ def record_session(
         "task": task,
         "layout_id": layout_id,
         "episode_seconds": float(episode_seconds),
+        "reset_seconds": float(reset_seconds),
         "fps": int(fps),
         "external_camera": {
             "path": machine.external_camera.path,
@@ -525,118 +580,169 @@ def record_session(
             "fps": machine.wrist_camera.fps,
             "fourcc": machine.wrist_camera.fourcc,
         },
-        "read_only_can": True,
+        "teleoperator": "piper_leader",
+        "robot": "piper_follower(passive_follow)",
     }
     if dry_run:
         return {"dry_run": True, **plan}
     if root.exists():
         raise ValidationError(f"输出目录已存在：{root}")
 
+    if record_loop_fn is None:
+        from lerobot.scripts.lerobot_record import record_loop as record_loop_fn
     if wait_ready_fn is None:
-        def wait_ready_fn(ep_idx: int, total: int, goal: str) -> None:
-            input(f"\nEpisode {ep_idx + 1}/{total}, target={goal}. 复位后按回车开始采集: ")
 
-    if confirm_save_fn is None:
-        def confirm_save_fn() -> str:
-            return input("保存本集? [s]ave / [r]edo / [q]uit: ").strip().lower()
+        def wait_ready_fn(total: int, goal: str) -> None:
+            input(f"\n共 {total} 集，第 1 集 target={goal}。摆好场景后按回车开始采集: ")
 
     conn = connection_factory(machine.can_interface)
-    cameras: dict[str, OpenCVCamera] = {}
-    grabbers: dict[str, ThreadedCameraGrabber] = {}
-    enable_grabber = (
-        (camera_factory is OpenCVCamera.from_config)
-        if use_grabber is None
-        else bool(use_grabber)
+    robot_cfg = PiperFollowerConfig.from_machine_config(machine, execute=False)
+    robot_cfg.passive_follow = True
+    robot = (robot_factory or (lambda cfg, c: PiperFollower(cfg, connection=c)))(robot_cfg, conn)
+    teleop_cfg = PiperLeaderConfig(can_interface=machine.can_interface)
+    teleop = (teleop_factory or (lambda cfg, c: PiperLeader(cfg, connection=c)))(teleop_cfg, conn)
+
+    if preview is None:  # auto: on when a GUI display is available
+        preview = display_available()
+
+    features = build_dataset_features(
+        (machine.external_camera.height, machine.external_camera.width),
+        (machine.wrist_camera.height, machine.wrist_camera.width),
+        use_videos=True,
     )
-    preview_win = CameraPreview() if preview else None
-    sync = SampleSynchronizer(require_action_streams=False)
+    if dataset_factory is None:
+
+        def dataset_factory(**kwargs) -> LeRobotDataset:
+            return LeRobotDataset.create(
+                kwargs["repo_id"],
+                kwargs["fps"],
+                features=kwargs["features"],
+                root=kwargs["root"],
+                robot_type="piper",
+                use_videos=True,
+                image_writer_threads=4 * len(CAMERA_NAMES),
+            )
+
+    from lerobot.processor import make_default_processors
+
+    teleop_action_processor, robot_action_processor, robot_observation_processor = (
+        make_default_processors()
+    )
+
+    quality = QualityTracker()
+    armed = {"on": False}
+    robot.telemetry_sink = lambda bundle: quality.record_bundle(bundle) if armed["on"] else None
+
+    live_preview: LivePreview | None = None
+    listener = None
+    dataset: LeRobotDataset | None = None
     writer: EpisodeWriter | None = None
     accepted = 0
-    try:
-        cameras["external"] = camera_factory(machine.external_camera)
-        cameras["wrist"] = camera_factory(machine.wrist_camera)
-        conn.connect()
-        conn.wait_fresh(timeout_s=10.0, min_hz=1.0, clock=clock, mono=mono, sleep=sleep)
+    visualization_on = False
 
-        writer = writer_factory(
-            repo_id=repo_id,
-            root=root,
+    def status(text: str) -> None:
+        print(text, flush=True)
+        if live_preview is not None:
+            live_preview.status = text
+
+    def loop(*, with_dataset: bool, seconds: float) -> None:
+        record_loop_fn(
+            robot=robot,
+            events=events,
             fps=fps,
-            external_shape=(machine.external_camera.height, machine.external_camera.width),
-            wrist_shape=(machine.wrist_camera.height, machine.wrist_camera.width),
-            use_videos=True,
+            teleop_action_processor=teleop_action_processor,
+            robot_action_processor=robot_action_processor,
+            robot_observation_processor=robot_observation_processor,
+            dataset=dataset if with_dataset else None,
+            teleop=teleop,
+            control_time_s=seconds,
+            single_task=task,
+            display_data=display_data,
         )
+
+    try:
+        conn.connect()
+        robot.connect()
+        teleop.connect()
+        dataset = dataset_factory(repo_id=repo_id, fps=fps, root=root, features=features)
+        writer = EpisodeWriter(dataset, root)
         write_collection_spec(root, plan)
 
-        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-            if enable_grabber:
-                # Flush cold-start frames then keep draining V4L2 buffers in background threads
-                # so waiting for user input never accumulates stale frames across cameras.
-                warmup_cameras(cameras, pool, rounds=2)
-                for name, cam in cameras.items():
-                    cam_fps = (
-                        machine.external_camera.fps
-                        if name == "external"
-                        else machine.wrist_camera.fps
-                    )
-                    grabber = ThreadedCameraGrabber(name, cam, fps=cam_fps, mono=mono)
-                    grabber.start()
-                    grabbers[name] = grabber
+        if preview and getattr(robot, "grabbers", None):
+            live_preview = LivePreview(robot.grabbers, fps=30.0)
+            live_preview.start()
+        if display_data:
+            from lerobot.utils.visualization_utils import init_visualization
 
-            def read_sample() -> SynchronizedSample:
-                if grabbers:
-                    frames = {
-                        name: grabber.latest(timeout_s=1.0, max_stale_s=0.5)
-                        for name, grabber in grabbers.items()
-                    }
-                else:
-                    frames = read_cameras_parallel(cameras, pool)
-                arm = conn.read_frame()
-                sample = sync.build(arm, frames, host_timestamp=clock())
-                if preview_win is not None:
-                    preview_win.show(frames)
-                return sample
+            init_visualization("rerun", session_name="recording")
+            visualization_on = True
 
-            while accepted < episodes:
-                goal = goal_sequence[accepted]
-                wait_ready_fn(accepted, episodes, goal)
-                try:
-                    capture_frames(
-                        writer,
-                        read_sample,
-                        task=task,
-                        frame_count=round(episode_seconds * fps),
-                        fps=fps,
-                        mono=mono,
-                        sleep=sleep,
-                    )
-                except KeyboardInterrupt:
-                    writer.discard_episode()
-                    break
+        wait_ready_fn(episodes, goal_sequence[0])
+        if events is None:
+            from lerobot.utils.keyboard_input import init_keyboard_listener
 
-                decision = confirm_save_fn()
-                if decision in {"s", "save", ""}:
-                    writer.save_episode()
-                    append_episode_annotation(
-                        root,
-                        accepted,
-                        goal_region=goal,
-                        layout_id=layout_id,
-                        task=task,
-                    )
-                    accepted += 1
-                else:
-                    writer.discard_episode()
-                    if decision in {"q", "quit"}:
-                        break
-        writer.finalize()
+            listener, events = init_keyboard_listener()
+
+        while accepted < episodes and not events["stop_recording"]:
+            goal = goal_sequence[accepted]
+            status(f"REC ep {accepted + 1}/{episodes} target={goal}  [Right=结束 Left=重录 Esc=停止]")
+            quality.discard_episode()
+            armed["on"] = True
+            try:
+                loop(with_dataset=True, seconds=episode_seconds)
+            finally:
+                armed["on"] = False
+
+            if not events["stop_recording"] and (
+                accepted < episodes - 1 or events["rerecord_episode"]
+            ):
+                next_goal = goal_sequence[min(accepted + (0 if events["rerecord_episode"] else 1), episodes - 1)]
+                status(f"RESET ({reset_seconds:g}s) next target={next_goal}  [Right=跳过]")
+                loop(with_dataset=False, seconds=reset_seconds)
+
+            if events["rerecord_episode"]:
+                status("重录本集")
+                events["rerecord_episode"] = False
+                events["exit_early"] = False
+                dataset.clear_episode_buffer()
+                quality.discard_episode()
+                continue
+            if quality.buffered_frames == 0:
+                dataset.clear_episode_buffer()
+                continue
+
+            dataset.save_episode()
+            writer._saved_episodes = accepted
+            quality.commit_episode(accepted)
+            append_episode_annotation(
+                root,
+                accepted,
+                goal_region=goal,
+                layout_id=layout_id,
+                task=task,
+            )
+            accepted += 1
+    except KeyboardInterrupt:
+        if dataset is not None:
+            dataset.clear_episode_buffer()
     finally:
-        if preview_win is not None:
-            preview_win.close()
-        for grabber in grabbers.values():
-            grabber.close()
-        for cam in cameras.values():
-            cam.close()
+        armed["on"] = False
+        if live_preview is not None:
+            live_preview.close()
+        if listener is not None:
+            listener.stop()
+        if visualization_on:
+            from lerobot.utils.visualization_utils import shutdown_visualization
+
+            shutdown_visualization("rerun")
+        if writer is not None:
+            writer.finalize()
+        for device in (robot, teleop):
+            try:
+                if device.is_connected:
+                    device.disconnect()
+            except Exception as exc:  # noqa: BLE001
+                print(f"断开 {device} 时出错：{exc}", flush=True)
         conn.disconnect()
 
     return {

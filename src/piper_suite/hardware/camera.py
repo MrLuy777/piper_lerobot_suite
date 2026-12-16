@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import concurrent.futures
+import contextlib
 import re
 import threading
 import time
@@ -45,24 +46,86 @@ def compose_preview_frame(frames: dict[str, CameraFrame]) -> np.ndarray:
     return cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
 
 
-class CameraPreview:
-    """Side-by-side OpenCV preview window."""
+def display_available() -> bool:
+    """True when a GUI display is reachable (X11/Wayland) and OpenCV has GUI support."""
+    import os
 
-    def __init__(self, show_fn=None, wait_key_fn=None, close_fn=None) -> None:
+    if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        return False
+    info = cv2.getBuildInformation()
+    for line in info.splitlines():
+        if line.strip().startswith(("GTK+:", "QT:", "Cocoa:", "Win32 UI:")) and "YES" in line:
+            return True
+    return False
+
+
+class LivePreview:
+    """Continuous preview driven by camera grabbers on a dedicated GUI thread.
+
+    Unlike a per-sample imshow (frozen while the operator waits), this keeps the
+    window live while waiting for the operator (reset / confirm-save prompts). All HighGUI
+    calls stay on its own thread; any GUI failure disables the preview without affecting
+    recording. ``status`` is a free-form string overlaid on the frame.
+    """
+
+    def __init__(
+        self,
+        grabbers: dict[str, ThreadedCameraGrabber],
+        *,
+        fps: float = 30.0,
+        show_fn=None,
+        wait_key_fn=None,
+        close_fn=None,
+    ) -> None:
         self.title = PREVIEW_TITLE
+        self.status = ""
+        self.error: str | None = None
+        self._grabbers = grabbers
+        self._period = 1.0 / max(float(fps), 1.0)
         self._show_fn = show_fn or cv2.imshow
         self._wait_key_fn = wait_key_fn or cv2.waitKey
         self._close_fn = close_fn or cv2.destroyWindow
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
 
-    def show(self, frames: dict[str, CameraFrame]) -> None:
-        self._show_fn(self.title, compose_preview_frame(frames))
-        self._wait_key_fn(1)
+    def start(self) -> None:
+        self._thread = threading.Thread(target=self._run, name="camera-preview", daemon=True)
+        self._thread.start()
+
+    def _snapshot(self) -> dict[str, CameraFrame] | None:
+        frames: dict[str, CameraFrame] = {}
+        for name, grabber in self._grabbers.items():
+            with grabber._lock:
+                if grabber._frame is None:
+                    return None
+                frames[name] = grabber._frame
+        return frames if {"external", "wrist"} <= frames.keys() else None
+
+    def render(self, frames: dict[str, CameraFrame]) -> np.ndarray:
+        bgr = compose_preview_frame(frames)
+        age = time.time() - min(f.timestamp for f in frames.values())
+        text = f"{self.status}  age={age * 1000:.0f}ms" if self.status else f"age={age * 1000:.0f}ms"
+        cv2.putText(bgr, text, (10, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 0), 4)
+        cv2.putText(bgr, text, (10, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 0), 2)
+        return bgr
+
+    def _run(self) -> None:
+        try:
+            while not self._stop.is_set():
+                frames = self._snapshot()
+                if frames is not None:
+                    self._show_fn(self.title, self.render(frames))
+                self._wait_key_fn(max(int(self._period * 1000), 1))
+        except Exception as exc:  # noqa: BLE001
+            self.error = str(exc)
+        finally:
+            with contextlib.suppress(Exception):
+                self._close_fn(self.title)
 
     def close(self) -> None:
-        try:
-            self._close_fn(self.title)
-        except cv2.error:
-            pass
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=2.0)
 
 
 def _resolve_device_target(path: str) -> int | str:

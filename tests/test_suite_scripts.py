@@ -165,14 +165,14 @@ def test_setup_sh_dry_run_and_flag_validation() -> None:
     """setup.sh --dry-run must plan uv sync and reject unknown flags."""
     setup_sh = REPO_ROOT / "scripts" / "setup.sh"
     dry = subprocess.run(
-        ["bash", str(setup_sh), "--dry-run", "--preview", "--no-apt"],
+        ["bash", str(setup_sh), "--dry-run", "--no-apt"],
         cwd=REPO_ROOT,
         capture_output=True,
         text=True,
         check=False,
     )
     assert dry.returncode == 0, dry.stderr
-    assert "sync --extra preview" in dry.stdout
+    assert "--extra preview" not in dry.stdout
     assert "check env" in dry.stdout
 
     unknown = subprocess.run(

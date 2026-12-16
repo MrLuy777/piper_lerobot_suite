@@ -8,7 +8,7 @@
 
 | # | 文档 | 验收脚本 | 通过判据 |
 |---|---|---|---|
-| 1 | [01_软件环境](01_软件环境.md) | `scripts/check/env.sh` | Python 3.11 / `lerobot==0.4.4` / `piper_suite` / `pyyaml` / `piper-sdk` / `PYTHONPATH` 全部 `PASS` |
+| 1 | [01_软件环境](01_软件环境.md) | `scripts/check/env.sh` | Python 3.12 / `lerobot==0.7.1` / `piper_suite` / `pyyaml` / `piper-sdk` / `PYTHONPATH` 全部 `PASS` |
 | 2 | [02_组装与上电](02_组装与上电.md) | `scripts/check/devices.sh` | CAN 网卡存在 + USB 相机设备 ≥2 台；人工 4 项 |
 | 3 | [03_硬件信息](03_硬件信息.md) | `scripts/check/config.sh` | `configs/machine.toml` 校验 `PASS`（设备节点存在且字段合法） |
 | 4 | [04_CAN链路](04_CAN链路.md) | `scripts/check/can.sh` | `state UP`、`bitrate 1000000`、`ERROR-ACTIVE` |

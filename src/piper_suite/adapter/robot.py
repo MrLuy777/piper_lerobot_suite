@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import concurrent.futures
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -19,6 +20,7 @@ from piper_suite.hardware.camera import (
     OpenCVCamera,
     ThreadedCameraGrabber,
     check_camera_skew,
+    warmup_cameras,
 )
 from piper_suite.hardware.can import PiperConnection, RawArmFrame
 from piper_suite.hardware.safety import (
@@ -73,6 +75,9 @@ class PiperFollowerConfig(RobotConfig):
         }
     )
     execute: bool = True
+    # Hardware-linked leader (single CAN): ``send_action`` becomes a no-op that never writes
+    # to the bus. Used for teleoperated data collection; requires ``execute=False``.
+    passive_follow: bool = False
     wait_fresh_timeout_s: float = 2.0
     min_arm_hz: float = 100.0
     safety: SafetyConfig = field(default_factory=SafetyConfig)
@@ -151,6 +156,8 @@ class PiperFollower(Robot):
         self._owns_grabbers = grabbers is None
         self._connected = False
         self._last_command: list[float] | None = None
+        # Optional per-observation hook (e.g. collection quality telemetry).
+        self.telemetry_sink: Callable[[ObservationBundle], None] | None = None
         self._gripper_throttle = GripperThrottle(
             deadband_m=config.safety.gripper_deadband_m,
             min_interval_s=config.safety.gripper_interval_s,
@@ -170,6 +177,11 @@ class PiperFollower(Robot):
     @cached_property
     def action_features(self) -> dict[str, type]:
         return {name: float for name in ARM_NAMES}
+
+    @property
+    def grabbers(self) -> dict[str, Any]:
+        """Live camera grabbers (e.g. for a preview window)."""
+        return self._grabbers
 
     @property
     def is_connected(self) -> bool:
@@ -204,6 +216,9 @@ class PiperFollower(Robot):
                 try:
                     for name, cam_cfg in self.config.cameras.items():
                         opened[name] = OpenCVCamera.from_config(cam_cfg)
+                    # Flush cold-start/buffered frames so cameras start aligned.
+                    with concurrent.futures.ThreadPoolExecutor(max_workers=max(len(opened), 1)) as pool:
+                        warmup_cameras(opened, pool, rounds=2)
                     for name, cam in opened.items():
                         grabber = ThreadedCameraGrabber(name, cam, cam_cfg_fps(self.config.cameras[name]), mono=self._mono)
                         grabber.start()
@@ -312,7 +327,7 @@ class PiperFollower(Robot):
         for name, frame in camera_frames.items():
             observation[name] = frame.image
 
-        return ObservationBundle(
+        bundle = ObservationBundle(
             observation=observation,
             state=state,
             arm_frame=arm_frame,
@@ -322,6 +337,9 @@ class PiperFollower(Robot):
             camera_age_s=float(camera_age),
             camera_skew_s=skew,
         )
+        if self.telemetry_sink is not None:
+            self.telemetry_sink(bundle)
+        return bundle
 
     def get_observation(self) -> dict[str, Any]:
         return self.get_observation_bundle().observation
@@ -400,6 +418,10 @@ class PiperFollower(Robot):
 
     def send_action(self, action: Mapping[str, Any]) -> dict[str, Any]:
         """LeRobot ``Robot.send_action`` implementation."""
+        if self.config.passive_follow:
+            if self.config.execute:
+                raise ValidationError("passive_follow 要求 execute=False，避免与主从硬件联动冲突")
+            return {name: float(action[name]) for name in ARM_NAMES}
         if not self.config.execute:
             raise RuntimeFailure("PiperFollower 处于只读模式（execute=False），禁止调用 send_action")
         try:

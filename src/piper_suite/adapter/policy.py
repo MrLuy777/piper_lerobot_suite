@@ -10,6 +10,7 @@ from typing import Any
 
 import numpy as np
 import torch
+from lerobot.common.control_utils import predict_action
 from lerobot.configs.policies import PreTrainedConfig
 from lerobot.policies.factory import (
     get_policy_class,
@@ -17,7 +18,6 @@ from lerobot.policies.factory import (
     make_pre_post_processors,
 )
 from lerobot.policies.pretrained import PreTrainedPolicy
-from lerobot.utils.control_utils import predict_action
 
 from piper_suite.errors import RuntimeFailure, ValidationError
 from piper_suite.specs import ARM_DIM, IMAGE_KEYS, STATE_KEY

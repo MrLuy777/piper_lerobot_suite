@@ -1,12 +1,11 @@
 # `scripts/setup.sh`
 
-一键初始化开发与真机运行环境（系统工具链 + Python 3.11 `.venv` + 配置模板 + 自检）。
+一键初始化开发与真机运行环境（系统工具链 + Python 3.12 `.venv` + 配置模板 + 自检）。
 
 ## 用法
 
 ```bash
 bash scripts/setup.sh               # 按需 apt 安装系统工具并同步 .venv
-bash scripts/setup.sh --preview     # 额外安装 opencv-python 以支持 --preview 预览窗
 bash scripts/setup.sh --no-apt      # 跳过 sudo apt，仅同步 Python 环境与自检
 bash scripts/setup.sh --dry-run     # 只打印计划与命令，不做实际安装
 ```
@@ -14,7 +13,7 @@ bash scripts/setup.sh --dry-run     # 只打印计划与命令，不做实际安
 ## 执行步骤
 
 1. **按需安装系统工具**：检测 `ip`、`candump`、`v4l2-ctl`、`ffmpeg`；仅当存在缺失且未传 `--no-apt` 时调用 `sudo apt-get install -y iproute2 can-utils v4l-utils ffmpeg`；
-2. **定位或安装 `uv` 并同步依赖**：清空外部 `PYTHONPATH` / `VIRTUAL_ENV` 后执行 `uv sync`（统一锁定 PyTorch CUDA 12.9）；传 `--preview` 时追加 `--extra preview`；
+2. **定位或安装 `uv` 并同步依赖**：清空外部 `PYTHONPATH` / `VIRTUAL_ENV` 后执行 `uv sync`（统一锁定 PyTorch CUDA 12.9）；带 GUI 的 `opencv-python` 已在默认依赖里（实时预览开箱可用）；
 3. **初始化配置模板**：若 `configs/machine.toml` 不存在，从 [configs/machine.example.toml](../../configs/machine.example.toml) 复制一份（已存在则保留）；
 4. **严格自检**：执行 `piper-suite check env --strict-tools`（若传 `--no-apt` 则不加 `--strict-tools`），确认环境全绿。
 
@@ -22,7 +21,6 @@ bash scripts/setup.sh --dry-run     # 只打印计划与命令，不做实际安
 
 | 选项 | 说明 |
 |---|---|
-| `--preview` | 加装 `preview` extra（用于 `piper-suite data record --preview` 弹窗预览） |
 | `--no-apt` | 跳过 `apt` 系统包安装（无 `sudo` 权限或离线同步 Python 依赖时使用） |
 | `--skip-check` | 同步完成后跳过 `piper-suite check env` |
 | `--dry-run` | 仅打印将执行的步骤，不修改系统与 `.venv` |

@@ -62,7 +62,9 @@ def _run_data_record(args: argparse.Namespace) -> int:
         goal_sequence=goals,
         fps=fps,
         episode_seconds=episode_seconds,
-        preview=bool(args.preview),
+        reset_seconds=args.reset_seconds,
+        display_data=bool(args.display_data),
+        preview=False if args.no_preview else (True if args.preview else None),
         dry_run=bool(args.dry_run),
     )
     if result["dry_run"]:
@@ -90,7 +92,10 @@ def register_data_parser(subparsers: argparse._SubParsersAction) -> None:
     rec_p.add_argument("--episodes", type=int, default=None)
     rec_p.add_argument("--episode-seconds", type=float, default=None)
     rec_p.add_argument("--fps", type=int, default=None)
-    rec_p.add_argument("--preview", action="store_true")
+    rec_p.add_argument("--preview", action="store_true", help="强制开启实时预览（默认检测到显示器时自动开启）")
+    rec_p.add_argument("--reset-seconds", type=float, default=10.0, help="每集之间的复位时间（秒），期间不写数据")
+    rec_p.add_argument("--display-data", action="store_true", help="使用 LeRobot 原生 rerun 可视化（需安装 viz 依赖）")
+    rec_p.add_argument("--no-preview", action="store_true", help="关闭实时预览")
     rec_p.add_argument("--dry-run", action="store_true")
 
     pro_p = data_sub.add_parser("promote", help="校验并归档暂存数据集")

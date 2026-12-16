@@ -11,7 +11,7 @@ scripts/check/env.sh [--strict-tools]
 
 ## 检查项
 
-- Python 3.11、`lerobot==0.4.4`、`piper_suite` 本仓源码位置、`pyyaml`、`piper-sdk`；
+- Python 3.12、`lerobot==0.7.1`、`piper_suite` 本仓源码位置、`pyyaml`、`piper-sdk`；
 - `PYTHONPATH` 隔离状态；
 - 系统工具：`ip`、`candump`、`v4l2-ctl`、`ffmpeg`（默认缺失打 `WARN`，加 `--strict-tools` 判失败）。
 

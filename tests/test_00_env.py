@@ -9,29 +9,27 @@ import sys
 from pathlib import Path
 
 
-def test_python_is_311() -> None:
-    """解释器必须是 3.11；失败=activate.sh 没生效或 .venv 被别的 Python 建。"""
-    assert sys.version_info[:2] == (3, 11), (
-        f"需要 Python 3.11（.python-version 固定），当前 {sys.version.split()[0]}"
+def test_python_is_312() -> None:
+    """解释器必须是 3.12；失败=activate.sh 没生效或 .venv 被别的 Python 建。"""
+    assert sys.version_info[:2] == (3, 12), (
+        f"需要 Python 3.12（.python-version 固定），当前 {sys.version.split()[0]}"
     )
 
 
-def test_lerobot_version_is_044() -> None:
-    """lerobot 必须钉在 0.4.4；失败=被升降级或被 pip 覆盖。"""
+def test_lerobot_version_is_071() -> None:
+    """lerobot 必须钉在 0.7.1；失败=被升降级或被 pip 覆盖。"""
     import lerobot
 
-    assert lerobot.__version__ == "0.4.4", (
-        f"需要 lerobot==0.4.4，当前 {lerobot.__version__}"
+    assert lerobot.__version__ == "0.7.1", (
+        f"需要 lerobot==0.7.1，当前 {lerobot.__version__}"
     )
 
 
 def test_motors_bus_base_is_available() -> None:
     """依赖 MotorsBusBase；失败=lerobot 版本或接口变了。"""
-    from lerobot.motors import motors_bus
+    from lerobot import motors
 
-    assert hasattr(motors_bus, "MotorsBusBase"), (
-        "lerobot.motors.motors_bus.MotorsBusBase 不存在"
-    )
+    assert hasattr(motors, "MotorsBusBase"), "lerobot.motors.MotorsBusBase 不存在"
 
 
 def test_wego_piper_plugin_is_removed() -> None:

@@ -35,7 +35,7 @@ lerobot-train \
   --policy.type=act --policy.device=<设备> --policy.repo_id=local/smoke \
   --policy.push_to_hub=false --output_dir=<输出目录> \
   --steps=<N> --batch_size=<batch-size> --num_workers=0 \
-  --save_checkpoint=false --wandb.enable=false
+  --save_checkpoint=false --trackio.enable=false
 ```
 
 注意：训练命令没有 `--dataset.push_to_hub` 参数，CLI 不会传。

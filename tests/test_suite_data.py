@@ -271,7 +271,7 @@ def _fake_machine(tmp_path: Path) -> MachineConfig:
     )
 
 
-def test_run_probe_and_record_session_offline_with_injected_hooks(tmp_path: Path) -> None:
+def test_run_probe_and_record_session_dry_run(tmp_path: Path) -> None:
     machine = _fake_machine(tmp_path)
     conn = _FakeConn("can0")
     tick = {"now": 0.0}
@@ -311,35 +311,6 @@ def test_run_probe_and_record_session_offline_with_injected_hooks(tmp_path: Path
     )
     assert dry["dry_run"] is True
     assert not ds_root.exists()
-
-    decisions = iter(["r", "s", "s"])
-    rec_conn = _FakeConn("can0")
-    tick_rec = {"now": 0.0}
-    def _sleep_rec(dt: float) -> None:
-        tick_rec["now"] += dt
-        rec_conn.t += dt
-
-    res = record_session(
-        machine,
-        root=ds_root,
-        repo_id="local/rec",
-        task="pickcube",
-        layout_id="layout-A",
-        goal_sequence=["left", "right"],
-        fps=10,
-        episode_seconds=0.2,
-        connection_factory=lambda _can: rec_conn,
-        camera_factory=lambda cfg: _FakeCamera(rec_conn, skew=0.0 if "0" in cfg.path else 0.005),
-        writer_factory=lambda **kw: EpisodeWriter.create(**{**kw, "use_videos": False}),
-        wait_ready_fn=lambda _ep, _tot, _goal: None,
-        confirm_save_fn=lambda: next(decisions),
-        clock=lambda: rec_conn.t,
-        mono=lambda: tick_rec["now"],
-        sleep=_sleep_rec,
-    )
-    assert res["accepted"] == 2
-    assert res["requested"] == 2
-    assert validate_dataset(ds_root, expect_episodes=2).ok
 
 
 def test_run_probe_prefers_last_valid_snapshot_when_leader_stops_late(tmp_path: Path) -> None:
@@ -393,71 +364,127 @@ def test_run_probe_prefers_last_valid_snapshot_when_leader_stops_late(tmp_path: 
     assert report["stream_hz"]["leader_joints"] > 0.0
 
 
-def test_record_session_with_grabber_drains_cold_start_skew(tmp_path: Path) -> None:
+class _FakeGrabber:
+    """Stand-in for ThreadedCameraGrabber: always returns a fresh frame."""
+
+    def __init__(self, skew: float = 0.0) -> None:
+        import threading
+
+        self.skew = skew
+        self.camera = None
+        self._thread = object()
+        self._lock = threading.Lock()
+        self._frame = None
+
+    def start(self) -> None:
+        return None
+
+    def close(self) -> None:
+        return None
+
+    def latest(self, timeout_s: float = 1.0, *, max_stale_s: float | None = None) -> CameraFrame:
+        import time as _time
+
+        return CameraFrame(
+            image=np.full((64, 64, 3), 100, dtype=np.uint8),
+            timestamp=_time.time() - 0.005 - self.skew,
+        )
+
+
+def _record_kwargs(tmp_path: Path, conn, *, name: str, goals: list[str], events: dict, loop=None) -> dict:
+    from piper_suite.adapter.robot import PiperFollower
+
+    def robot_factory(cfg, c):
+        return PiperFollower(
+            cfg,
+            connection=c,
+            grabbers={"external": _FakeGrabber(), "wrist": _FakeGrabber(0.005)},
+        )
+
+    def dataset_factory(**kw):
+        return EpisodeWriter.create(
+            repo_id=kw["repo_id"],
+            root=kw["root"],
+            fps=kw["fps"],
+            external_shape=(64, 64),
+            wrist_shape=(64, 64),
+            use_videos=False,
+        ).dataset
+
+    kwargs = {
+        "machine": _fake_machine(tmp_path),
+        "root": tmp_path / name,
+        "repo_id": f"local/{name}",
+        "task": "pickcube",
+        "layout_id": "layout-A",
+        "goal_sequence": goals,
+        "fps": 10,
+        "episode_seconds": 0.3,
+        "reset_seconds": 0.1,
+        "preview": False,
+        "connection_factory": lambda _can: conn,
+        "robot_factory": robot_factory,
+        "dataset_factory": dataset_factory,
+        "wait_ready_fn": lambda _total, _goal: None,
+        "events": events,
+    }
+    if loop is not None:
+        kwargs["record_loop_fn"] = loop
+    return kwargs
+
+
+class _RealtimeConn(_FakeConn):
+    def wait_fresh(self, **_kwargs) -> RawArmFrame:
+        import time as _time
+
+        return _sample_arm(_time.time())
+
+    def read_frame(self) -> RawArmFrame:
+        import time as _time
+
+        return _sample_arm(_time.time())
+
+
+def _new_events() -> dict[str, bool]:
+    return {"exit_early": False, "rerecord_episode": False, "stop_recording": False}
+
+
+def test_record_session_uses_lerobot_record_loop_with_rerecord(tmp_path: Path) -> None:
+    from lerobot.scripts.lerobot_record import record_loop as real_loop
+
+    events = _new_events()
+    calls = {"n": 0}
+
+    def loop(**kw):
+        real_loop(**kw)
+        if kw["dataset"] is not None:
+            calls["n"] += 1
+            if calls["n"] == 1:  # operator presses "Left": redo the first take
+                events["rerecord_episode"] = True
+
+    conn = _RealtimeConn("can0")
+    res = record_session(**_record_kwargs(tmp_path, conn, name="rec_ds", goals=["left", "right"], events=events, loop=loop))
+    assert res["accepted"] == 2 and res["requested"] == 2
+    assert calls["n"] == 3  # 1 discarded take + 2 saved
+    assert conn.connected is False
+    root = tmp_path / "rec_ds"
+    assert validate_dataset(root, expect_episodes=2).ok
+    quality = json.loads((root / "meta" / "piper_quality.json").read_text(encoding="utf-8"))
+    assert quality["total_episodes"] == 2 and quality["total_frames"] > 0
+
+
+def test_record_session_allows_unmoved_leader_and_falls_back_to_state(tmp_path: Path) -> None:
     import time as _time
 
-    machine = _fake_machine(tmp_path)
-
-    class _RealtimeConn(_FakeConn):
-        def wait_fresh(self, **_kwargs) -> RawArmFrame:
-            return _sample_arm(_time.time())
-
-        def read_frame(self) -> RawArmFrame:
-            return _sample_arm(_time.time())
-
-    class _ColdSkewCam:
-        def __init__(self, cfg: CameraConfig) -> None:
-            self.cfg = cfg
-            self.calls = 0
-
-        def read(self) -> CameraFrame:
-            self.calls += 1
-            offset = 0.25 if (self.calls == 1 and "video2" in self.cfg.path) else 0.0
-            return CameraFrame(
-                image=np.full((64, 64, 3), 100, dtype=np.uint8),
-                timestamp=_time.time() - 0.005 - offset,
-            )
-
-        def close(self) -> None:
-            pass
-
-    ds_root = tmp_path / "grabber_ds"
-    decisions = iter(["s"])
-    res = record_session(
-        machine,
-        root=ds_root,
-        repo_id="local/grabber",
-        task="pickcube",
-        layout_id="layout-A",
-        goal_sequence=["left"],
-        fps=10,
-        episode_seconds=0.2,
-        use_grabber=True,
-        connection_factory=lambda _can: _RealtimeConn("can0"),
-        camera_factory=_ColdSkewCam,
-        writer_factory=lambda **kw: EpisodeWriter.create(**{**kw, "use_videos": False}),
-        wait_ready_fn=lambda _ep, _tot, _goal: None,
-        confirm_save_fn=lambda: next(decisions),
-    )
-    assert res["accepted"] == 1
-    assert validate_dataset(ds_root, expect_episodes=1).ok
-
-
-def test_record_session_allows_unmoved_leader_before_start_and_falls_back_to_state(
-    tmp_path: Path,
-) -> None:
-    machine = _fake_machine(tmp_path)
-    tick = {"now": 0.0}
-
-    class _IdleStartConn(_FakeConn):
+    class _IdleStartConn(_RealtimeConn):
         def __init__(self, can_interface: str) -> None:
             super().__init__(can_interface)
             self.calls = 0
 
         def read_frame(self) -> RawArmFrame:
             self.calls += 1
-            base = _sample_arm(self.t)
-            if self.calls == 1:
+            base = _sample_arm(_time.time())
+            if self.calls <= 2:  # first observation + first teleop read: leader silent
                 return RawArmFrame(
                     state_joints=base.state_joints,
                     state_gripper=base.state_gripper,
@@ -475,34 +502,35 @@ def test_record_session_allows_unmoved_leader_before_start_and_falls_back_to_sta
             return base
 
     conn = _IdleStartConn("can0")
-
-    def sleep(dt: float) -> None:
-        tick["now"] += dt
-        conn.t += dt
-
-    ds_root = tmp_path / "idle_start_ds"
-    decisions = iter(["s"])
     res = record_session(
-        machine,
-        root=ds_root,
-        repo_id="local/idle",
-        task="pickcube",
-        layout_id="layout-A",
-        goal_sequence=["center"],
-        fps=10,
-        episode_seconds=0.2,
-        connection_factory=lambda _can: conn,
-        camera_factory=lambda cfg: _FakeCamera(conn, skew=0.0 if "0" in cfg.path else 0.005),
-        writer_factory=lambda **kw: EpisodeWriter.create(**{**kw, "use_videos": False}),
-        wait_ready_fn=lambda _ep, _tot, _goal: None,
-        confirm_save_fn=lambda: next(decisions),
-        clock=lambda: conn.t,
-        mono=lambda: tick["now"],
-        sleep=sleep,
+        **_record_kwargs(tmp_path, conn, name="idle_ds", goals=["center"], events=_new_events())
     )
     assert res["accepted"] == 1
-    reloaded = LeRobotDataset(repo_id="local/idle", root=ds_root)
+    reloaded = LeRobotDataset(repo_id="local/idle_ds", root=tmp_path / "idle_ds")
     frame0 = reloaded[0]
     np.testing.assert_allclose(frame0["action"].numpy(), frame0["observation.state"].numpy(), atol=1e-6)
     frame1 = reloaded[1]
     assert not np.allclose(frame1["action"].numpy(), frame1["observation.state"].numpy())
+
+
+def test_passive_follower_never_writes_can_and_rejects_execute(tmp_path: Path) -> None:
+    from piper_suite.adapter.robot import PiperFollower, PiperFollowerConfig
+
+    class _SpyConn(_RealtimeConn):
+        def send_joint_target(self, *a, **k):
+            raise AssertionError("passive follower must not write CAN")
+
+    machine = _fake_machine(tmp_path)
+    cfg = PiperFollowerConfig.from_machine_config(machine, execute=False)
+    cfg.passive_follow = True
+    robot = PiperFollower(cfg, connection=_SpyConn("can0"), grabbers={"external": _FakeGrabber(), "wrist": _FakeGrabber()})
+    robot.connect()
+    action = {f"joint_{i}": 0.1 for i in range(1, 7)} | {"gripper": 0.01}
+    assert robot.send_action(action) == action
+
+    bad = PiperFollowerConfig.from_machine_config(machine, execute=True)
+    bad.passive_follow = True
+    robot2 = PiperFollower(bad, connection=_SpyConn("can0"), grabbers={})
+    robot2._connected = True
+    with pytest.raises(ValidationError, match="passive_follow"):
+        robot2.send_action(action)
