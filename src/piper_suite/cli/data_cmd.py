@@ -128,11 +128,20 @@ def register_data_parser(subparsers: argparse._SubParsersAction) -> None:
     pro_p.add_argument("--name", default=None)
     pro_p.add_argument("--dry-run", action="store_true")
 
-    mrg_p = data_sub.add_parser("merge", help="原子合并多个标准数据集并重建注解")
+    mrg_p = data_sub.add_parser("merge", help="原子合并多个标准数据集并重建注解（支持多路径与通配符）")
     mrg_p.add_argument("--out", required=True, type=Path)
     mrg_p.add_argument("--repo-id", default=None)
+    mrg_p.add_argument("--data-task-name", default=None, help="覆盖合并后写入 piper_collection.json 的归档短名")
     mrg_p.add_argument("--plan", action="store_true")
-    mrg_p.add_argument("sources", nargs="+", type=Path)
+    mrg_p.add_argument("sources", nargs="+", help="源数据集路径或通配符（如 /path/to/datasets/*）")
+
+    rel_p = data_sub.add_parser("relabel", help="创建数据集副本并改写自然语言 task，与新采集格式对齐")
+    rel_p.add_argument("source", type=Path, help="源数据集根目录（只读，不修改原目录）")
+    rel_p.add_argument("--out", required=True, type=Path, help="副本输出目录（必须不存在）")
+    rel_p.add_argument("--task", required=True, help="写入副本的 LeRobot task 自然语言指令")
+    rel_p.add_argument("--data-task-name", default=None, help="写入副本 piper_collection.json 的归档短名")
+    rel_p.add_argument("--repo-id", default=None)
+    rel_p.add_argument("--plan", action="store_true")
 
     spl_p = data_sub.add_parser("split", help="按索引、layout_id 或 goal_region 计算训练/留出集")
     spl_p.add_argument("root", type=Path)
@@ -167,7 +176,26 @@ def handle_data(args: argparse.Namespace) -> int:
     if cmd == "merge":
         from piper_suite.data.merge import merge_datasets
 
-        res = merge_datasets(args.sources, args.out, repo_id=args.repo_id, plan_only=args.plan)
+        res = merge_datasets(
+            args.sources,
+            args.out,
+            repo_id=args.repo_id,
+            data_task_name=args.data_task_name,
+            plan_only=args.plan,
+        )
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return EXIT_OK
+    if cmd == "relabel":
+        from piper_suite.data.relabel import copy_and_relabel_dataset
+
+        res = copy_and_relabel_dataset(
+            args.source,
+            args.out,
+            task=args.task,
+            data_task_name=args.data_task_name,
+            repo_id=args.repo_id,
+            plan_only=args.plan,
+        )
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return EXIT_OK
     if cmd == "split":

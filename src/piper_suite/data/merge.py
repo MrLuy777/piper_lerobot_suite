@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import glob
 import json
 import os
 import re
 import shutil
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
+from piper_suite.data.collect import DATA_TASK_NAME_RE
 from piper_suite.data.validate import validate_dataset
 from piper_suite.errors import RuntimeFailure, ValidationError
 
@@ -36,6 +39,10 @@ class MergeSource:
     @property
     def task(self) -> str:
         return str(self.spec.get("task") or "")
+
+    @property
+    def data_task_name(self) -> str:
+        return str(self.spec.get("data_task_name") or self.spec.get("task") or "")
 
     @property
     def layout_id(self) -> str:
@@ -140,6 +147,8 @@ def _build_annotations(sources: list[MergeSource]) -> list[dict]:
             item["episode_index"] = offset + old_idx
             item["source_root"] = str(src.root)
             item["source_episode_index"] = old_idx
+            if "data_task_name" not in item and src.data_task_name:
+                item["data_task_name"] = src.data_task_name
             rows.append(item)
         offset += src.episodes
     return rows
@@ -174,18 +183,47 @@ def _repo_id_for(root: Path) -> str:
     return f"local/merged_{cleaned}"
 
 
+def expand_source_paths(patterns: Sequence[Path | str]) -> list[Path]:
+    """Expand explicit paths and glob wildcards into ordered, deduplicated dataset roots."""
+    expanded: list[Path] = []
+    seen: set[Path] = set()
+    for raw in patterns:
+        raw_str = os.path.expanduser(str(raw))
+        if any(ch in raw_str for ch in "*?["):
+            matches = sorted(Path(p).resolve() for p in glob.glob(raw_str) if Path(p).is_dir())
+            if not matches:
+                raise ValidationError(f"通配符未匹配到任何数据集目录：{raw}")
+        else:
+            matches = [Path(raw_str).resolve()]
+        for path in matches:
+            if path not in seen:
+                seen.add(path)
+                expanded.append(path)
+    return expanded
+
+
 def merge_datasets(
-    source_roots: list[Path | str],
+    source_roots: Sequence[Path | str],
     out_root: Path | str,
     *,
     repo_id: str | None = None,
+    data_task_name: str | None = None,
     plan_only: bool = False,
 ) -> dict:
     """Merge >= 2 validated Piper datasets atomically and rebuild annotations."""
-    if len(source_roots) < 2:
+    resolved_sources = expand_source_paths(source_roots)
+    if len(resolved_sources) < 2:
         raise ValidationError("至少需要两个源数据集目录；单个数据集不需要合并")
 
-    resolved_sources = [Path(p).expanduser().resolve() for p in source_roots]
+    if data_task_name is not None:
+        cleaned_name = str(data_task_name).strip()
+        if not cleaned_name or not DATA_TASK_NAME_RE.match(cleaned_name):
+            raise ValidationError(
+                f"data_task_name 只允许字母、数字、下划线、点与连字符：{data_task_name!r}"
+            )
+    else:
+        cleaned_name = None
+
     resolved_out = Path(out_root).expanduser().resolve()
     sources = [_load_source(p) for p in resolved_sources]
     _check_compatible(sources)
@@ -195,6 +233,11 @@ def merge_datasets(
     total_frames = sum(src.frames for src in sources)
     resolved_repo_id = repo_id or _repo_id_for(resolved_out)
     annotations = _build_annotations(sources)
+    unique_tasks = sorted({row["task"] for row in annotations})
+    src_data_task_names = {src.data_task_name for src in sources if src.data_task_name}
+    resolved_data_task_name = cleaned_name or (
+        next(iter(src_data_task_names)) if len(src_data_task_names) == 1 else "mixed"
+    )
 
     if plan_only:
         return {
@@ -203,6 +246,8 @@ def merge_datasets(
             "sources": [str(src.root) for src in sources],
             "total_episodes": total_episodes,
             "total_frames": total_frames,
+            "tasks": unique_tasks,
+            "data_task_name": resolved_data_task_name,
             "fps": sources[0].info.get("fps"),
             "schema": sources[0].info.get("codebase_version"),
         }
@@ -236,7 +281,7 @@ def merge_datasets(
         merged_spec = {
             k: v
             for k, v in first_spec.items()
-            if k not in {"root", "repo_id", "episodes", "goal_sequence", "task", "layout_id"}
+            if k not in {"root", "repo_id", "episodes", "goal_sequence", "task", "data_task_name", "layout_id"}
         }
         merged_spec.update(
             {
@@ -244,8 +289,9 @@ def merge_datasets(
                 "repo_id": resolved_repo_id,
                 "episodes": len(annotations),
                 "goal_sequence": [row["goal_region"] for row in annotations],
-                "task": tasks.pop() if len(tasks) == 1 else "mixed",
-                "layout_id": layouts.pop() if len(layouts) == 1 else "mixed",
+                "task": next(iter(tasks)) if len(tasks) == 1 else "mixed",
+                "data_task_name": resolved_data_task_name,
+                "layout_id": next(iter(layouts)) if len(layouts) == 1 else "mixed",
                 "merged": True,
                 "source_roots": [str(src.root) for src in sources],
             }
@@ -265,6 +311,8 @@ def merge_datasets(
             "lerobot_version": lerobot_ver,
             "output": str(resolved_out),
             "repo_id": resolved_repo_id,
+            "data_task_name": resolved_data_task_name,
+            "tasks": unique_tasks,
             "total_episodes": total_episodes,
             "total_frames": total_frames,
             "sources": [
@@ -273,6 +321,7 @@ def merge_datasets(
                     "episodes": src.episodes,
                     "frames": src.frames,
                     "task": src.task,
+                    "data_task_name": src.data_task_name,
                     "layout_id": src.layout_id,
                 }
                 for src in sources
@@ -305,6 +354,8 @@ def merge_datasets(
     return {
         "output": str(resolved_out),
         "repo_id": resolved_repo_id,
+        "data_task_name": resolved_data_task_name,
+        "tasks": unique_tasks,
         "total_episodes": total_episodes,
         "total_frames": total_frames,
     }

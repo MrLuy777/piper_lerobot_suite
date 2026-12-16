@@ -130,7 +130,7 @@ def test_cli_data_validate_split_merge_plan_and_promote_dry_run(tmp_path: Path) 
     archive.mkdir()
 
     ds1 = _make_dataset(staging / "batch1", episodes=2)
-    ds2 = _make_dataset(staging / "batch2", episodes=1)
+    _make_dataset(staging / "batch2", episodes=1)
 
     assert cli_main(["check", "dataset", str(ds1), "--expect-episodes", "2"]) == EXIT_OK
     assert cli_main(["check", "dataset", str(ds1), "--expect-episodes", "99"]) == EXIT_VALIDATION
@@ -144,8 +144,24 @@ def test_cli_data_validate_split_merge_plan_and_promote_dry_run(tmp_path: Path) 
                 "--out",
                 str(archive / "merged"),
                 "--plan",
+                str(staging / "batch*"),
+            ]
+        )
+        == EXIT_OK
+    )
+    assert (
+        cli_main(
+            [
+                "data",
+                "relabel",
                 str(ds1),
-                str(ds2),
+                "--out",
+                str(archive / "relabeled"),
+                "--task",
+                "Pick up the red cube and place it in the yellow box",
+                "--data-task-name",
+                "PickCube2Box",
+                "--plan",
             ]
         )
         == EXIT_OK
