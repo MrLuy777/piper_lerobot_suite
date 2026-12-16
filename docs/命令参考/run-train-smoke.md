@@ -33,12 +33,12 @@ scripts/run/train_smoke.sh captures/20261210_1530_pickcube --steps 5 --device cp
 lerobot-train \
   --dataset.repo_id=<repo-id> --dataset.root=<数据集根> --dataset.use_imagenet_stats=false \
   --policy.type=act --policy.device=<设备> --policy.repo_id=local/smoke \
-  --policy.push_to_hub=false --output_dir=<输出目录> \
+  --policy.push_to_hub=false --output_dir=<输出目录>/train_out \
   --steps=<N> --batch_size=<batch-size> --num_workers=0 \
   --save_checkpoint=false --trackio.enable=false
 ```
 
-注意：训练命令没有 `--dataset.push_to_hub` 参数，CLI 不会传。
+执行后会在 `<输出目录>` 下写入 `train.log`（同步输出到终端）和 `smoke_manifest.json`（不保存模型权重）。注意：训练命令没有 `--dataset.push_to_hub` 参数，CLI 不会传。
 
 ## 退出码
 

@@ -378,3 +378,5 @@ def test_run_smoke_training_builds_command_and_invokes_trainer(tmp_path: Path) -
     assert res["exit_code"] == 0
     assert "--steps=15" in seen_cmd
     assert "--batch_size=2" in seen_cmd
+    assert f"--output_dir={out_dir / 'train_out'}" in seen_cmd
+    assert (out_dir / "smoke_manifest.json").is_file()

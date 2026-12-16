@@ -332,6 +332,7 @@ def run_smoke_training(
         if output_dir is not None
         else Path(captures_dir).expanduser().resolve() / f"train_smoke_{stamp}"
     )
+    train_out = out / "train_out"
     ds_repo_id = repo_id or f"local/smoke_{root.name}"
     resolved_device = device.strip().lower()
     if resolved_device == "auto":
@@ -348,7 +349,7 @@ def run_smoke_training(
         f"--policy.device={resolved_device}",
         "--policy.repo_id=local/smoke",
         "--policy.push_to_hub=false",
-        f"--output_dir={out}",
+        f"--output_dir={train_out}",
         f"--steps={steps}",
         f"--batch_size={batch_size}",
         "--num_workers=0",
@@ -366,21 +367,49 @@ def run_smoke_training(
             "command": cmd,
         }
 
+    out.mkdir(parents=True, exist_ok=True)
+    train_log = out / "train.log"
+    started_at = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+
     env = dict(os.environ)
     env.pop("ACCELERATE_MIXED_PRECISION", None)
     if trainer_fn is None:
-        proc = subprocess.run(cmd, env=env, check=False)
-        exit_code = int(proc.returncode)
+        with train_log.open("w", encoding="utf-8") as log_file:
+            proc = subprocess.Popen(
+                cmd,
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                bufsize=1,
+            )
+            assert proc.stdout is not None
+            for line in proc.stdout:
+                print(line, end="", flush=True)
+                log_file.write(line)
+            exit_code = int(proc.wait())
     else:
         exit_code = int(trainer_fn(cmd, env))
 
-    if exit_code != 0:
-        raise RuntimeFailure(f"训练烟测失败（退出码 {exit_code}）：{' '.join(cmd)}")
-    return {
+    finished_at = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+    manifest = {
         "dataset_root": str(root),
         "output_dir": str(out),
+        "train_output": str(train_out),
+        "train_log": str(train_log),
+        "command": cmd,
         "steps": steps,
         "device": resolved_device,
         "batch_size": batch_size,
+        "started_at": started_at,
+        "finished_at": finished_at,
         "exit_code": exit_code,
     }
+    (out / "smoke_manifest.json").write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+
+    if exit_code != 0:
+        raise RuntimeFailure(f"训练烟测失败（退出码 {exit_code}），日志：{train_log}")
+    return manifest
