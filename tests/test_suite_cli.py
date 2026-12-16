@@ -158,11 +158,86 @@ def test_cli_data_validate_split_merge_plan_and_promote_dry_run(tmp_path: Path) 
                 str(ds1),
                 "--data-dir",
                 str(archive),
+                "--data-task-name",
+                "pickcube_override",
                 "--dry-run",
             ]
         )
         == EXIT_OK
     )
+
+
+def test_cli_data_record_separates_task_and_data_task_name(tmp_path: Path, capsys) -> None:
+    machine_toml = tmp_path / "machine.toml"
+    machine_toml.write_text(
+        f"""[can]
+interface = "can0"
+
+[cameras.external]
+path = "/dev/video0"
+width = 64
+height = 64
+fps = 10
+
+[cameras.wrist]
+path = "/dev/video2"
+width = 64
+height = 64
+fps = 10
+
+[storage]
+data_dir = "{tmp_path / 'archive'}"
+captures_dir = "{tmp_path / 'captures'}"
+""",
+        encoding="utf-8",
+    )
+    prompt = "Pick up the red cube and place it in the center box"
+
+    assert (
+        cli_main(
+            [
+                "data",
+                "record",
+                "--machine",
+                str(machine_toml),
+                "--task",
+                prompt,
+                "--layout-id",
+                "RedCube",
+                "--goal-region",
+                "center",
+                "--dry-run",
+            ]
+        )
+        == EXIT_VALIDATION
+    )
+    capsys.readouterr()
+
+    assert (
+        cli_main(
+            [
+                "data",
+                "record",
+                "--machine",
+                str(machine_toml),
+                "--task",
+                prompt,
+                "--data-task-name",
+                "PickCube2Box",
+                "--layout-id",
+                "RedCube",
+                "--goal-region",
+                "center",
+                "--dry-run",
+            ]
+        )
+        == EXIT_OK
+    )
+    plan = json.loads(capsys.readouterr().out)
+    assert plan["task"] == prompt
+    assert plan["data_task_name"] == "PickCube2Box"
+    assert Path(plan["root"]).name.endswith("_PickCube2Box_RedCube")
+    assert plan["repo_id"].startswith("local/PickCube2Box_")
 
 
 def test_cli_train_eval_replay_infer_plan_modes(tmp_path: Path) -> None:

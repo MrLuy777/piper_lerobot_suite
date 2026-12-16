@@ -28,7 +28,7 @@ def _parse_goals(args: argparse.Namespace, episodes: int) -> list[str]:
 
 
 def _run_data_record(args: argparse.Namespace) -> int:
-    from piper_suite.data.collect import record_session
+    from piper_suite.data.collect import record_session, resolve_data_task_name
 
     machine = resolve_machine_config(
         args.machine,
@@ -44,20 +44,23 @@ def _run_data_record(args: argparse.Namespace) -> int:
     episodes = args.episodes or machine.default_episodes
     episode_seconds = args.episode_seconds or machine.default_episode_seconds
     goals = _parse_goals(args, episodes)
+    cleaned_task = str(args.task).strip()
+    data_task_name = resolve_data_task_name(cleaned_task, args.data_task_name)
 
     stamp = time.strftime("%Y%m%d_%H%M")
     root = (
         Path(args.root).expanduser().resolve()
         if args.root
-        else machine.captures_dir / f"{stamp}_{args.task}_{args.layout_id}"
+        else machine.captures_dir / f"{stamp}_{data_task_name}_{args.layout_id}"
     )
-    repo_id = args.repo_id or f"local/{args.task}_{stamp}"
+    repo_id = args.repo_id or f"local/{data_task_name}_{stamp}"
 
     result = record_session(
         machine,
         root=root,
         repo_id=repo_id,
-        task=args.task,
+        task=cleaned_task,
+        data_task_name=data_task_name,
         layout_id=args.layout_id,
         goal_sequence=goals,
         fps=fps,
@@ -87,7 +90,16 @@ def register_data_parser(subparsers: argparse._SubParsersAction) -> None:
     rec_p.add_argument("--captures-dir", default=None)
     rec_p.add_argument("--root", default=None)
     rec_p.add_argument("--repo-id", default=None)
-    rec_p.add_argument("--task", required=True)
+    rec_p.add_argument(
+        "--task",
+        required=True,
+        help="写入 LeRobot 数据集每帧 task 字段的任务文本/自然语言指令（SmolVLA 训练与推理直接读取该字段）",
+    )
+    rec_p.add_argument(
+        "--data-task-name",
+        default=None,
+        help="仅用于磁盘目录与 repo_id 的归档短名（仅允许字母/数字/下划线/点/连字符；--task 本身合规时可省略）",
+    )
     rec_p.add_argument("--layout-id", required=True)
     rec_p.add_argument("--goal-region", default=None)
     rec_p.add_argument("--goal-sequence", default=None)
@@ -107,7 +119,12 @@ def register_data_parser(subparsers: argparse._SubParsersAction) -> None:
     pro_p.add_argument("--machine", default=None)
     pro_p.add_argument("--data-dir", default=None)
     pro_p.add_argument("--expect-episodes", type=int, default=None)
-    pro_p.add_argument("--task", default=None)
+    pro_p.add_argument(
+        "--data-task-name",
+        default=None,
+        help="覆盖归档目录的上一层短名（优先于 meta/piper_collection.json 中的 data_task_name）",
+    )
+    pro_p.add_argument("--task", default=None, help="--data-task-name 的兼容别名")
     pro_p.add_argument("--name", default=None)
     pro_p.add_argument("--dry-run", action="store_true")
 
@@ -140,6 +157,7 @@ def handle_data(args: argparse.Namespace) -> int:
             args.root,
             machine.data_dir,
             expect_episodes=args.expect_episodes,
+            data_task_name_override=args.data_task_name,
             task_override=args.task,
             name_override=args.name,
             dry_run=args.dry_run,

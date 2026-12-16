@@ -7,6 +7,7 @@ import contextlib
 import importlib.util
 import json
 import os
+import re
 import shutil
 import sys
 import threading
@@ -411,6 +412,31 @@ def write_collection_spec(root: Path, plan: dict) -> Path:
     return path
 
 
+DATA_TASK_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
+
+
+def resolve_data_task_name(task: str, data_task_name: str | None = None) -> str:
+    """Resolve and validate the filesystem-safe archive short name ``data_task_name``."""
+    cleaned_task = str(task or "").strip()
+    if not cleaned_task:
+        raise ValidationError("--task 不能为空")
+
+    if data_task_name is not None:
+        cleaned_name = str(data_task_name).strip()
+        if not cleaned_name or not DATA_TASK_NAME_RE.match(cleaned_name):
+            raise ValidationError(
+                f"data_task_name 只允许字母、数字、下划线、点与连字符：{data_task_name!r}"
+            )
+        return cleaned_name
+
+    if DATA_TASK_NAME_RE.match(cleaned_task):
+        return cleaned_task
+
+    raise ValidationError(
+        "当 --task 包含空格或特殊字符时，必须通过 --data-task-name 指定归档短名（仅允许字母、数字、下划线、点与连字符）"
+    )
+
+
 def append_episode_annotation(
     root: Path,
     episode_index: int,
@@ -418,6 +444,7 @@ def append_episode_annotation(
     goal_region: str,
     layout_id: str,
     task: str,
+    data_task_name: str | None = None,
     success: bool = True,
 ) -> Path:
     """Append one episode record to ``meta/piper_episodes.jsonl``."""
@@ -428,13 +455,15 @@ def append_episode_annotation(
     meta_dir = Path(root) / "meta"
     meta_dir.mkdir(parents=True, exist_ok=True)
     path = meta_dir / "piper_episodes.jsonl"
-    row = {
+    row: dict[str, Any] = {
         "episode_index": int(episode_index),
         "goal_region": goal_region,
         "layout_id": layout_id,
         "task": task,
         "success": bool(success),
     }
+    if data_task_name is not None:
+        row["data_task_name"] = data_task_name
     with path.open("a", encoding="utf-8") as stream:
         stream.write(json.dumps(row, ensure_ascii=False) + "\n")
     return path
@@ -445,11 +474,12 @@ def promote_dataset(
     data_dir: Path | str,
     *,
     expect_episodes: int | None = None,
+    data_task_name_override: str | None = None,
     task_override: str | None = None,
     name_override: str | None = None,
     dry_run: bool = False,
 ) -> Path:
-    """Validate a staged dataset and move it into ``data_dir/<task>/<name>``."""
+    """Validate a staged dataset and move it into ``data_dir/<data_task_name>/<name>``."""
     from piper_suite.data.validate import validate_dataset
 
     src = Path(source_root).expanduser().resolve()
@@ -465,12 +495,23 @@ def promote_dataset(
 
     spec_path = src / "meta" / "piper_collection.json"
     spec = json.loads(spec_path.read_text(encoding="utf-8"))
-    task = str(task_override or spec.get("task") or "").strip()
-    if not task:
-        raise ValidationError(f"无法确定任务名（{spec_path} 缺少 task）")
+    raw_dir_name = (
+        data_task_name_override
+        or task_override
+        or spec.get("data_task_name")
+        or spec.get("task")
+        or ""
+    )
+    data_task_name = str(raw_dir_name).strip()
+    if not data_task_name:
+        raise ValidationError(f"无法确定归档短名（{spec_path} 缺少 data_task_name/task）")
+    if not DATA_TASK_NAME_RE.match(data_task_name):
+        raise ValidationError(
+            f"归档短名只允许字母、数字、下划线、点与连字符：{data_task_name!r}（请传 --data-task-name 指定）"
+        )
 
     target_name = name_override or src.name
-    target = archive_root / task / target_name
+    target = archive_root / data_task_name / target_name
     if target.exists() or target.is_symlink():
         raise ValidationError(f"归档目标已存在，拒绝覆盖：{target}")
 
@@ -544,6 +585,7 @@ def record_session(
     root: Path,
     repo_id: str,
     task: str,
+    data_task_name: str | None = None,
     layout_id: str,
     goal_sequence: list[str],
     fps: int,
@@ -574,13 +616,16 @@ def record_session(
     from piper_suite.adapter.teleop import PiperLeader, PiperLeaderConfig
 
     episodes = len(goal_sequence)
+    cleaned_task = str(task or "").strip()
+    resolved_data_task_name = resolve_data_task_name(cleaned_task, data_task_name)
     plan = {
         "can": machine.can_interface,
         "root": str(root),
         "repo_id": repo_id,
         "episodes": episodes,
         "goal_sequence": list(goal_sequence),
-        "task": task,
+        "task": cleaned_task,
+        "data_task_name": resolved_data_task_name,
         "layout_id": layout_id,
         "episode_seconds": float(episode_seconds),
         "reset_seconds": float(reset_seconds),
@@ -774,7 +819,7 @@ def record_session(
             dataset=dataset if with_dataset else None,
             teleop=teleop,
             control_time_s=seconds,
-            single_task=task,
+            single_task=cleaned_task,
             display_data=display_data,
         )
 
@@ -894,7 +939,8 @@ def record_session(
                 accepted,
                 goal_region=goal,
                 layout_id=layout_id,
-                task=task,
+                task=cleaned_task,
+                data_task_name=resolved_data_task_name,
             )
             accepted += 1
 

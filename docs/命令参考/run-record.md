@@ -6,13 +6,16 @@
 
 ```bash
 piper-suite data record \
-  --task <任务短名> \
+  --task "Pick up the red cube and place it in the center box" \
+  --data-task-name <归档短名> \
   --layout-id <布局标识> \
   --goal-region <left|center|right> \
   [--episodes N] [--episode-seconds S] [--reset-seconds S] [--fps N] \
   [--no-confirm] [--display-data | --no-display-data] [--preview | --no-preview] [--dry-run]
 ```
 
+- `--task`：写入 LeRobot 数据集每帧 `task` 字段的自然语言指令（SmolVLA 训练与推理直接读取该字段）；若 `--task` 本身不含空格/特殊字符（如旧写法 `--task pickcube`），可省略 `--data-task-name`；
+- `--data-task-name`：仅用于暂存/归档磁盘目录与 `repo_id` 的任务短名（只允许字母、数字、下划线、点与连字符）；
 - 本机硬件、默认 `fps` / `episodes` / `episode_seconds` 与 `captures_dir` 读取自 `configs/machine.toml`；
 - 如需每集指定不同区域，改用 `--goal-sequence left,center,right`（长度须等于 `--episodes`）；
 - 流程：采集前确认（`n` 开始 / `q` 停止，期间 Rerun 持续推流）→ 录制（`n` 结束 / `r` 重录 / `q` 停止）→ 采完确认（`s` 采用保存 / `r` 丢弃重录 / `q` 放弃并停止）；传 `--no-confirm` 或 `--reset-seconds N` 可切换自动/定时复位节奏；

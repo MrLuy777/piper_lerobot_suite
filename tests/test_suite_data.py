@@ -659,3 +659,68 @@ def test_record_session_confirm_save_fn_callbacks(tmp_path: Path, capsys) -> Non
     assert any("READY ep 1/1" in line and ts_pat.match(line) for line in out_lines)
     assert any("REC ep 1/1" in line and ts_pat.match(line) for line in out_lines)
     assert any("CONFIRM ep 1/1" in line and ts_pat.match(line) for line in out_lines)
+
+
+def test_record_session_and_promote_separate_task_and_data_task_name(tmp_path: Path) -> None:
+    """自然语言 --task 写入 LeRobot task 字段，--data-task-name 仅用于归档目录名。"""
+    machine = _fake_machine(tmp_path)
+    prompt = "Pick up the red cube and place it in the center box"
+
+    with pytest.raises(ValidationError, match="data-task-name"):
+        record_session(
+            machine,
+            root=tmp_path / "bad_ds",
+            repo_id="local/bad",
+            task=prompt,
+            layout_id="RedCube",
+            goal_sequence=["center"],
+            fps=10,
+            episode_seconds=0.2,
+            dry_run=True,
+        )
+
+    with pytest.raises(ValidationError, match="data_task_name"):
+        record_session(
+            machine,
+            root=tmp_path / "bad_slug",
+            repo_id="local/bad",
+            task=prompt,
+            data_task_name="bad name/with space",
+            layout_id="RedCube",
+            goal_sequence=["center"],
+            fps=10,
+            episode_seconds=0.2,
+            dry_run=True,
+        )
+
+    conn = _RealtimeConn("can0")
+    staging = tmp_path / "captures"
+    archive = tmp_path / "archive"
+    staging.mkdir()
+    archive.mkdir()
+
+    ds_root = staging / "20261216_2020_PickCube2Box_RedCube"
+    kwargs = _record_kwargs(tmp_path, conn, name="unused", goals=["center"], events=_new_events())
+    kwargs["root"] = ds_root
+    kwargs["repo_id"] = "local/PickCube2Box_20261216_2020"
+    kwargs["task"] = prompt
+    kwargs["data_task_name"] = "PickCube2Box"
+    kwargs["layout_id"] = "RedCube"
+
+    res = record_session(**kwargs)
+    assert res["accepted"] == 1
+
+    reloaded = LeRobotDataset(repo_id="local/PickCube2Box_20261216_2020", root=ds_root)
+    assert reloaded[0]["task"] == prompt
+
+    spec = json.loads((ds_root / "meta" / "piper_collection.json").read_text(encoding="utf-8"))
+    assert spec["task"] == prompt
+    assert spec["data_task_name"] == "PickCube2Box"
+
+    ep_row = json.loads((ds_root / "meta" / "piper_episodes.jsonl").read_text(encoding="utf-8").splitlines()[0])
+    assert ep_row["task"] == prompt
+    assert ep_row["data_task_name"] == "PickCube2Box"
+
+    promoted = promote_dataset(ds_root, archive, expect_episodes=1)
+    assert promoted == archive / "PickCube2Box" / "20261216_2020_PickCube2Box_RedCube"
+    assert promoted.is_dir()
