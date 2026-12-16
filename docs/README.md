@@ -35,7 +35,7 @@ piper-suite data promote <root>
 
 | 测试文件 | 覆盖范围 |
 |---|---|
-| `tests/test_00_env.py` | 软件环境、LeRobot 0.4.4、包来源与无 `wego-piper` 冲突 |
+| `tests/test_00_env.py` | 软件环境、LeRobot 0.7.1、包来源与无 `wego-piper` 冲突 |
 | `tests/test_suite_foundation.py` | `specs`、`errors`、两层配置 `config/`、CLI 骨架 |
 | `tests/test_suite_hardware.py` | 纯数学 `safety`、`PiperConnection`、`OpenCVCamera`/抓帧卡死、`check`、`pose` |
 | `tests/test_suite_adapter.py` | `PiperFollower`（含只读/闭环契约）与模型无关 `PolicyRunner`（ACT / Diffusion） |

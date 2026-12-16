@@ -604,6 +604,16 @@ def record_session(
 
     if preview is None:  # auto: on when a GUI display is available
         preview = display_available()
+        if not preview:
+            print(
+                "[preview] 未检测到可用显示器（DISPLAY/WAYLAND_DISPLAY 为空或 OpenCV 无 GUI），跳过实时预览",
+                flush=True,
+            )
+    elif preview and not display_available():
+        print(
+            "[preview] 警告：已请求 --preview，但未检测到显示器（DISPLAY/WAYLAND_DISPLAY 为空或 OpenCV 无 GUI）",
+            flush=True,
+        )
 
     features = build_dataset_features(
         (machine.external_camera.height, machine.external_camera.width),
@@ -666,6 +676,7 @@ def record_session(
         teleop.connect()
         dataset = dataset_factory(repo_id=repo_id, fps=fps, root=root, features=features)
         writer = EpisodeWriter(dataset, root)
+        writer.quality = quality
         write_collection_spec(root, plan)
 
         if preview and getattr(robot, "grabbers", None):
@@ -729,6 +740,8 @@ def record_session(
         armed["on"] = False
         if live_preview is not None:
             live_preview.close()
+            if live_preview.error:
+                print(f"[preview] 实时预览异常退出：{live_preview.error}", flush=True)
         if listener is not None:
             listener.stop()
         if visualization_on:

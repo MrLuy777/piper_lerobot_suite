@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -10,11 +11,13 @@ import numpy as np
 import pytest
 import torch
 from lerobot.configs.types import FeatureType, PolicyFeature
-from lerobot.datasets.utils import build_dataset_frame, hw_to_dataset_features
+from lerobot.datasets.pipeline_features import hw_to_dataset_features
 from lerobot.policies.act.configuration_act import ACTConfig
 from lerobot.policies.diffusion.configuration_diffusion import DiffusionConfig
 from lerobot.policies.factory import make_policy, make_pre_post_processors
+from lerobot.policies.vqbet.configuration_vqbet import VQBeTConfig
 from lerobot.robots import Robot, RobotConfig
+from lerobot.utils.feature_utils import build_dataset_frame
 
 from piper_suite.adapter.policy import PolicyRunner, resolve_device
 from piper_suite.adapter.robot import PiperFollower, PiperFollowerConfig, SafetyConfig
@@ -183,7 +186,7 @@ def test_policy_runner_loads_both_act_and_diffusion_without_hardcoding(tmp_path)
     }
     output_fts = {"action": PolicyFeature(type=FeatureType.ACTION, shape=(7,))}
 
-    for name, cfg in (
+    cases: list[tuple[str, object, bool]] = [
         (
             "act",
             ACTConfig(
@@ -193,23 +196,50 @@ def test_policy_runner_loads_both_act_and_diffusion_without_hardcoding(tmp_path)
                 chunk_size=4,
                 n_action_steps=2,
             ),
+            True,
         ),
         (
-            "diffusion",
-            DiffusionConfig(
+            "vqbet",
+            VQBeTConfig(
                 device="cpu",
-                input_features=input_fts,
+                input_features={
+                    STATE_KEY: input_fts[STATE_KEY],
+                    IMAGE_EXTERNAL_KEY: input_fts[IMAGE_EXTERNAL_KEY],
+                },
                 output_features=output_fts,
-                n_obs_steps=1,
-                horizon=8,
-                n_action_steps=2,
-                num_inference_steps=2,
+                n_action_pred_token=3,
+                action_chunk_size=4,
                 crop_shape=None,
             ),
+            False,
         ),
-    ):
+    ]
+    if importlib.util.find_spec("diffusers") is not None:
+        cases.append(
+            (
+                "diffusion",
+                DiffusionConfig(
+                    device="cpu",
+                    input_features=input_fts,
+                    output_features=output_fts,
+                    n_obs_steps=1,
+                    horizon=8,
+                    n_action_steps=2,
+                    num_inference_steps=2,
+                    crop_shape=None,
+                ),
+                True,
+            )
+        )
+
+    for name, cfg, two_cams in cases:
         ckpt_dir = tmp_path / name
-        meta_stub = SimpleNamespace(stats=ds_meta.stats, features=ds_meta.features)
+        used_features = (
+            ds_meta.features
+            if two_cams
+            else {k: v for k, v in ds_meta.features.items() if k != IMAGE_WRIST_KEY}
+        )
+        meta_stub = SimpleNamespace(stats=ds_meta.stats, features=used_features)
         policy = make_policy(cfg, ds_meta=meta_stub)
         pre, post = make_pre_post_processors(cfg, dataset_stats=ds_meta.stats)
         policy.save_pretrained(ckpt_dir)
@@ -218,20 +248,23 @@ def test_policy_runner_loads_both_act_and_diffusion_without_hardcoding(tmp_path)
 
         runner = PolicyRunner.from_pretrained(ckpt_dir, device="cpu", n_action_steps=2)
         assert runner.policy_type == name
-        assert runner.validate_contract({"external": (64, 64), "wrist": (64, 64)}) == []
+        if two_cams:
+            assert runner.validate_contract({"external": (64, 64), "wrist": (64, 64)}) == []
 
         obs = {
             STATE_KEY: np.zeros(7, dtype=np.float32),
             IMAGE_EXTERNAL_KEY: np.zeros((64, 64, 3), dtype=np.uint8),
-            IMAGE_WRIST_KEY: np.zeros((64, 64, 3), dtype=np.uint8),
         }
+        if two_cams:
+            obs[IMAGE_WRIST_KEY] = np.zeros((64, 64, 3), dtype=np.uint8)
         p0 = runner.predict(obs)
         p1 = runner.predict(obs)
         p2 = runner.predict(obs)
         assert p0.action.shape == (7,)
         assert p0.refilled is True
-        assert p1.refilled is False
-        assert p2.refilled is True
+        if two_cams:
+            assert p1.refilled is False
+            assert p2.refilled is True
 
 
 def test_policy_runner_contract_rejects_legacy_8_features(tmp_path) -> None:
