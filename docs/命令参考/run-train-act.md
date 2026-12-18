@@ -12,7 +12,8 @@ piper-suite train --config configs/experiments/act_example.yaml \
 ```
 
 - 微调 SmolVLA 可传入 `configs/experiments/smolvla_example.yaml`（支持 `policy.path` 本地预训练权重与 `rename_map` 双相机映射）；
-- `--train-task-name`（兼容别名 `--task-name`）仅决定输出目录与 `repo_id`，不影响数据集内写入模型的自然语言 `task` 字段。
+- `--train-task-name`（兼容别名 `--task-name`）仅决定输出目录与 `repo_id`，不影响数据集内写入模型的自然语言 `task` 字段；
+- 若实验开启 `trackio.enable: true`，可通过 `env -u ALL_PROXY -u all_proxy .venv/bin/trackio show --project lerobot` 启动本地看板查看 Loss 曲线（详见 [02_正式训练](../02_模型训练/02_正式训练.md#查看-loss-曲线trackio)）。
 
 ## 退出码
 
