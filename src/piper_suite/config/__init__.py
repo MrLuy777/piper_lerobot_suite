@@ -2,8 +2,10 @@
 
 from piper_suite.config.experiment import (
     EvalExperimentConfig,
+    RecordExperimentConfig,
     TrainExperimentConfig,
     load_eval_experiment,
+    load_record_experiment,
     load_train_experiment,
     render_lerobot_train_config,
 )
@@ -21,10 +23,12 @@ __all__ = [
     "CameraConfig",
     "EvalExperimentConfig",
     "MachineConfig",
+    "RecordExperimentConfig",
     "TrainExperimentConfig",
     "check_policy_checkpoint",
     "load_eval_experiment",
     "load_machine_config",
+    "load_record_experiment",
     "load_train_experiment",
     "render_lerobot_train_config",
     "validate_policy_contract",

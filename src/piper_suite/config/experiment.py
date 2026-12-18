@@ -12,6 +12,7 @@ from typing import Any
 import yaml
 
 from piper_suite.errors import UsageError, ValidationError
+from piper_suite.specs import VALID_GOAL_REGIONS
 
 TASK_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 TRAIN_MODES = frozenset({"train", "train+eval"})
@@ -42,6 +43,26 @@ EVAL_KEYS = frozenset(
         "train_episodes",
         "allow_train_episodes",
         "output_parent",
+    }
+)
+RECORD_KEYS = frozenset(
+    {
+        "mode",
+        "task",
+        "data_task_name",
+        "layout_id",
+        "goal_region",
+        "goal_sequence",
+        "episodes",
+        "episode_seconds",
+        "fps",
+        "reset_seconds",
+        "confirm_episodes",
+        "display_data",
+        "preview",
+        "captures_dir",
+        "root",
+        "repo_id",
     }
 )
 
@@ -109,6 +130,26 @@ class EvalExperimentConfig:
     train_episodes: str | tuple[int, ...]
     allow_train_episodes: bool
     output_parent: Path
+
+
+@dataclass(frozen=True)
+class RecordExperimentConfig:
+    """Validated data collection experiment specification."""
+
+    task: str
+    data_task_name: str
+    layout_id: str
+    goal_sequence: tuple[str, ...]
+    episodes: int
+    episode_seconds: float
+    fps: int
+    reset_seconds: float
+    confirm_episodes: bool
+    display_data: bool | None
+    preview: bool
+    captures_dir: Path | None = None
+    root: Path | None = None
+    repo_id: str | None = None
 
 
 def _load_yaml(path: Path) -> dict[str, Any]:
@@ -398,4 +439,123 @@ def load_eval_experiment(
         train_episodes=train_episodes,
         allow_train_episodes=allow_train,
         output_parent=output_parent,
+    )
+
+
+def _require_nonempty_str(value: object, label: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ValidationError(f"{label} 必须是非空字符串，当前为 {value!r}")
+    return value.strip()
+
+
+def _require_positive_number(value: object, label: str) -> float:
+    if not isinstance(value, (int, float)) or isinstance(value, bool) or float(value) <= 0.0:
+        raise ValidationError(f"{label} 必须是正数，当前为 {value!r}")
+    return float(value)
+
+
+def _require_nonnegative_number(value: object, label: str) -> float:
+    if not isinstance(value, (int, float)) or isinstance(value, bool) or float(value) < 0.0:
+        raise ValidationError(f"{label} 不能为负数，当前为 {value!r}")
+    return float(value)
+
+
+def _require_bool(value: object, label: str) -> bool:
+    if not isinstance(value, bool):
+        raise ValidationError(f"{label} 必须是布尔值，当前为 {value!r}")
+    return value
+
+
+def load_record_experiment(path: Path | str) -> RecordExperimentConfig:
+    """Load and validate a data collection YAML configuration."""
+    config_path = Path(path)
+    raw = _load_yaml(config_path)
+
+    unknown = sorted(set(raw) - RECORD_KEYS)
+    if unknown:
+        raise ValidationError(f"采集配置有未知字段 {unknown}，只接受 {sorted(RECORD_KEYS)}")
+    if raw.get("mode") != "record":
+        raise ValidationError(f"mode 必须是 'record'，当前为 {raw.get('mode')!r}")
+
+    task = _require_nonempty_str(raw.get("task"), "task")
+    raw_short = raw.get("data_task_name")
+    if raw_short is None:
+        if not TASK_NAME_RE.match(task):
+            raise ValidationError(
+                "task 包含空格或特殊字符，必须显式配置 data_task_name（只允许字母、数字、下划线、点与连字符）"
+            )
+        data_task_name = task
+    else:
+        data_task_name = _require_nonempty_str(raw_short, "data_task_name")
+        if not TASK_NAME_RE.match(data_task_name):
+            raise ValidationError(
+                f"data_task_name 只允许字母、数字、下划线、点与连字符：{data_task_name}"
+            )
+
+    layout_id = _require_nonempty_str(raw.get("layout_id"), "layout_id")
+    episodes = _require_positive_int(raw.get("episodes"), "episodes")
+    episode_seconds = _require_positive_number(raw.get("episode_seconds"), "episode_seconds")
+    fps = _require_positive_int(raw.get("fps"), "fps")
+
+    raw_region = raw.get("goal_region")
+    raw_sequence = raw.get("goal_sequence")
+    if raw_region is not None and raw_sequence is not None:
+        raise ValidationError("goal_region 与 goal_sequence 不能同时配置")
+    if raw_sequence is not None:
+        goals = _require_str_tuple(raw_sequence, "goal_sequence")
+        if len(goals) != episodes:
+            raise ValidationError(f"goal_sequence 长度为 {len(goals)}，但 episodes 为 {episodes}")
+    elif raw_region is not None:
+        region = _require_nonempty_str(raw_region, "goal_region")
+        goals = tuple([region] * episodes)
+    else:
+        raise ValidationError("必须配置 goal_region 或 goal_sequence")
+
+    bad_goals = [g for g in goals if g not in VALID_GOAL_REGIONS]
+    if bad_goals:
+        raise ValidationError(f"goal_region 只能是 {sorted(VALID_GOAL_REGIONS)}，当前含 {bad_goals}")
+
+    reset_seconds = _require_nonnegative_number(raw.get("reset_seconds", 0.0), "reset_seconds")
+    confirm_episodes = _require_bool(raw.get("confirm_episodes", True), "confirm_episodes")
+    preview = _require_bool(raw.get("preview", False), "preview")
+
+    raw_display = raw.get("display_data", "auto")
+    if raw_display == "auto":
+        display_data: bool | None = None
+    elif isinstance(raw_display, bool):
+        display_data = raw_display
+    else:
+        raise ValidationError(f"display_data 只能是 'auto' / true / false，当前为 {raw_display!r}")
+
+    captures_dir = (
+        _require_path(raw.get("captures_dir"), "captures_dir", allow_relative=True).resolve()
+        if raw.get("captures_dir") is not None
+        else None
+    )
+    root = (
+        _require_path(raw.get("root"), "root", allow_relative=True).resolve()
+        if raw.get("root") is not None
+        else None
+    )
+    repo_id = (
+        _require_nonempty_str(raw.get("repo_id"), "repo_id")
+        if raw.get("repo_id") is not None
+        else None
+    )
+
+    return RecordExperimentConfig(
+        task=task,
+        data_task_name=data_task_name,
+        layout_id=layout_id,
+        goal_sequence=goals,
+        episodes=episodes,
+        episode_seconds=episode_seconds,
+        fps=fps,
+        reset_seconds=reset_seconds,
+        confirm_episodes=confirm_episodes,
+        display_data=display_data,
+        preview=preview,
+        captures_dir=captures_dir,
+        root=root,
+        repo_id=repo_id,
     )

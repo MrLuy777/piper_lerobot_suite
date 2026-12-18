@@ -109,7 +109,7 @@ def register_check_parser(subparsers: argparse._SubParsersAction) -> None:
     env_p.add_argument("--strict-tools", action="store_true", help="缺少 ip/candump/v4l2-ctl/ffmpeg 时判失败")
 
     cfg_p = check_sub.add_parser("config", help="校验 machine.toml 配置与设备节点")
-    cfg_p.add_argument("--machine", default="configs/machine.toml", help="硬件配置文件路径")
+    cfg_p.add_argument("--machine", default=None, help="硬件配置文件路径（默认自动查找 configs/machine.toml）")
     cfg_p.add_argument("--allow-missing", action="store_true", help="设备节点不存在时不报错")
 
     can_p = check_sub.add_parser("can", help="只读检查 CAN 链路状态与波特率")
@@ -148,9 +148,11 @@ def handle_check(args: argparse.Namespace) -> int:
     if cmd == "env":
         return _run_check_env(args.strict_tools)
     if cmd == "config":
+        from piper_suite.cli.common import default_machine_path
         from piper_suite.config.machine import load_machine_config
 
-        cfg = load_machine_config(args.machine, check_devices=not args.allow_missing)
+        target = args.machine or default_machine_path() or Path("configs/machine.toml")
+        cfg = load_machine_config(target, check_devices=not args.allow_missing)
         print(
             f"[PASS] 配置有效：can={cfg.can_interface} "
             f"ext={cfg.external_camera.path}({cfg.external_camera.width}x{cfg.external_camera.height}@{cfg.external_camera.fps}) "

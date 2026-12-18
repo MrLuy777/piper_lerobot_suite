@@ -12,10 +12,12 @@ import numpy as np
 import pytest
 import yaml
 
+from piper_suite.cli.common import default_machine_path, resolve_machine_config
 from piper_suite.cli.main import main as cli_main
 from piper_suite.config import (
     load_eval_experiment,
     load_machine_config,
+    load_record_experiment,
     load_train_experiment,
     render_lerobot_train_config,
 )
@@ -312,3 +314,68 @@ def test_cli_help_and_version_exit_zero() -> None:
     assert cli_main([]) == 0
     assert cli_main(["--version"]) == 0
     assert cli_main(["check"]) == EXIT_USAGE
+
+
+def test_record_experiment_template_and_validation(tmp_path: Path) -> None:
+    tpl = load_record_experiment(REPO_ROOT / "configs" / "experiments" / "record_example.yaml")
+    assert tpl.data_task_name == "PickCube2Box"
+    assert tpl.episodes == 20
+    assert tpl.fps == 30
+    assert tpl.episode_seconds == 20.0
+    assert tpl.goal_sequence == ("center",) * 20
+    assert tpl.display_data is None
+
+    seq_yaml = tmp_path / "record_seq.yaml"
+    seq_yaml.write_text(
+        yaml.safe_dump(
+            {
+                "mode": "record",
+                "task": "pickcube",
+                "layout_id": "layout-01",
+                "goal_sequence": ["left", "right"],
+                "episodes": 2,
+                "episode_seconds": 12.0,
+                "fps": 30,
+            }
+        ),
+        encoding="utf-8",
+    )
+    seq_cfg = load_record_experiment(seq_yaml)
+    assert seq_cfg.data_task_name == "pickcube"
+    assert seq_cfg.goal_sequence == ("left", "right")
+
+    bad_yaml = tmp_path / "bad_record.yaml"
+    bad_yaml.write_text(
+        yaml.safe_dump(
+            {
+                "mode": "record",
+                "task": "pickcube",
+                "layout_id": "layout-01",
+                "goal_region": "center",
+                "goal_sequence": ["center"],
+                "episodes": 1,
+                "episode_seconds": 10.0,
+                "fps": 30,
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValidationError, match="不能同时配置"):
+        load_record_experiment(bad_yaml)
+
+
+def test_resolve_machine_config_finds_repo_root_and_rejects_missing_when_required(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    repo_machine = REPO_ROOT / "configs" / "machine.toml"
+    if repo_machine.is_file():
+        assert default_machine_path() == repo_machine
+    else:
+        assert default_machine_path() is None
+
+    import piper_suite.cli.common as cli_common
+
+    monkeypatch.setattr(cli_common, "default_machine_path", lambda: None)
+    with pytest.raises(UsageError, match="configs/machine.toml"):
+        resolve_machine_config(None, require_config=True)

@@ -31,9 +31,6 @@ class MachineConfig:
     wrist_camera: CameraConfig
     data_dir: Path
     captures_dir: Path
-    default_fps: int = 10
-    default_episodes: int = 3
-    default_episode_seconds: float = 20.0
 
     @property
     def cameras(self) -> dict[str, CameraConfig]:
@@ -196,27 +193,6 @@ def load_machine_config(
             errors,
         )
 
-    collection_block = data.get("collection") or {}
-    if not isinstance(collection_block, dict):
-        errors.append("[collection] 必须是映射段")
-        default_fps, default_episodes, default_episode_seconds = 10, 3, 20.0
-    else:
-        default_fps = _require_positive_int(
-            collection_block.get("default_fps", 10),
-            "[collection].default_fps",
-            errors,
-        )
-        default_episodes = _require_positive_int(
-            collection_block.get("default_episodes", 3),
-            "[collection].default_episodes",
-            errors,
-        )
-        default_episode_seconds = _require_positive_number(
-            collection_block.get("default_episode_seconds", 20.0),
-            "[collection].default_episode_seconds",
-            errors,
-        )
-
     if errors:
         detail = "\n".join(f"- {item}" for item in errors)
         raise ValidationError(f"硬件配置校验失败（{config_path}）：\n{detail}")
@@ -229,7 +205,4 @@ def load_machine_config(
         wrist_camera=parsed_cameras["wrist"],
         data_dir=data_dir,
         captures_dir=captures_dir,
-        default_fps=default_fps,
-        default_episodes=default_episodes,
-        default_episode_seconds=default_episode_seconds,
     )

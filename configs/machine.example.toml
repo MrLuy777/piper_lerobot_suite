@@ -30,8 +30,3 @@ buffer_size = 1
 # 相对路径相对于仓库根目录解析；生产环境也可写绝对路径
 data_dir = "../50_datasets"
 captures_dir = "captures"
-
-[collection]
-default_fps = 10
-default_episodes = 3
-default_episode_seconds = 20.0

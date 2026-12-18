@@ -7,12 +7,19 @@ import sys
 from pathlib import Path
 
 from piper_suite.config.machine import CameraConfig, MachineConfig, load_machine_config
-from piper_suite.errors import ValidationError
+from piper_suite.errors import UsageError, ValidationError
 
 
 def default_machine_path() -> Path | None:
-    candidate = Path("configs/machine.toml")
-    return candidate if candidate.is_file() else None
+    """Locate ``configs/machine.toml`` from cwd first, then upward from package root."""
+    cwd_candidate = Path("configs/machine.toml")
+    if cwd_candidate.is_file():
+        return cwd_candidate
+    for parent in Path(__file__).resolve().parents:
+        repo_candidate = parent / "configs" / "machine.toml"
+        if repo_candidate.is_file():
+            return repo_candidate
+    return None
 
 
 def resolve_machine_config(
@@ -26,11 +33,16 @@ def resolve_machine_config(
     camera_fps_override: int | None = None,
     captures_dir_override: str | Path | None = None,
     data_dir_override: str | Path | None = None,
+    require_config: bool = False,
 ) -> MachineConfig:
     """Load ``machine.toml`` if present/provided, then apply explicit CLI overrides."""
     path = Path(machine_arg).expanduser() if machine_arg else default_machine_path()
     if path is not None:
         base = load_machine_config(path, check_devices=False)
+    elif require_config:
+        raise UsageError(
+            "未找到本机硬件配置 configs/machine.toml；请先从 configs/machine.example.toml 复制配置，或显式传 --machine <路径>"
+        )
     else:
         base = MachineConfig(
             can_interface="can0",
@@ -62,9 +74,6 @@ def resolve_machine_config(
         wrist_camera=wri,
         data_dir=Path(data_dir_override).expanduser().resolve() if data_dir_override else base.data_dir,
         captures_dir=Path(captures_dir_override).expanduser().resolve() if captures_dir_override else base.captures_dir,
-        default_fps=base.default_fps,
-        default_episodes=base.default_episodes,
-        default_episode_seconds=base.default_episode_seconds,
     )
 
 

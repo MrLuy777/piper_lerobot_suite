@@ -7,69 +7,44 @@ import json
 import time
 from pathlib import Path
 
-from piper_suite.cli.common import add_machine_options, resolve_machine_config
+from piper_suite.cli.common import resolve_machine_config
 from piper_suite.errors import EXIT_OK, EXIT_VALIDATION, ValidationError
-from piper_suite.specs import VALID_GOAL_REGIONS
-
-
-def _parse_goals(args: argparse.Namespace, episodes: int) -> list[str]:
-    if args.goal_sequence:
-        goals = [item.strip() for item in args.goal_sequence.split(",") if item.strip()]
-    elif args.goal_region:
-        goals = [args.goal_region.strip()] * episodes
-    else:
-        raise ValidationError("必须指定 --goal-region 或 --goal-sequence")
-    bad = [g for g in goals if g not in VALID_GOAL_REGIONS]
-    if bad:
-        raise ValidationError(f"goal_region 只能是 {sorted(VALID_GOAL_REGIONS)}，当前含 {bad}")
-    if len(goals) != episodes:
-        raise ValidationError(f"goal_sequence 长度为 {len(goals)}，但 --episodes 为 {episodes}")
-    return goals
 
 
 def _run_data_record(args: argparse.Namespace) -> int:
-    from piper_suite.data.collect import record_session, resolve_data_task_name
+    from piper_suite.config.experiment import load_record_experiment
+    from piper_suite.data.collect import record_session
 
+    rec_cfg = load_record_experiment(args.config)
     machine = resolve_machine_config(
         args.machine,
-        can_override=args.can,
-        ext_camera_override=args.external_camera,
-        wri_camera_override=args.wrist_camera,
-        width_override=args.width,
-        height_override=args.height,
-        camera_fps_override=args.camera_fps,
-        captures_dir_override=args.captures_dir,
+        captures_dir_override=rec_cfg.captures_dir,
+        require_config=True,
     )
-    fps = args.fps or machine.default_fps
-    episodes = args.episodes or machine.default_episodes
-    episode_seconds = args.episode_seconds or machine.default_episode_seconds
-    goals = _parse_goals(args, episodes)
-    cleaned_task = str(args.task).strip()
-    data_task_name = resolve_data_task_name(cleaned_task, args.data_task_name)
-
     stamp = time.strftime("%Y%m%d_%H%M")
     root = (
-        Path(args.root).expanduser().resolve()
-        if args.root
-        else machine.captures_dir / f"{stamp}_{data_task_name}_{args.layout_id}"
+        rec_cfg.root
+        if rec_cfg.root is not None
+        else machine.captures_dir / f"{stamp}_{rec_cfg.data_task_name}_{rec_cfg.layout_id}"
     )
-    repo_id = args.repo_id or f"local/{data_task_name}_{stamp}"
+    repo_id = rec_cfg.repo_id or f"local/{rec_cfg.data_task_name}_{stamp}"
 
     result = record_session(
         machine,
         root=root,
         repo_id=repo_id,
-        task=cleaned_task,
-        data_task_name=data_task_name,
-        layout_id=args.layout_id,
-        goal_sequence=goals,
-        fps=fps,
-        episode_seconds=episode_seconds,
-        reset_seconds=args.reset_seconds,
-        confirm_episodes=not bool(args.no_confirm),
-        display_data=False if args.no_display_data else (True if args.display_data else None),
-        preview=bool(args.preview) and not bool(args.no_preview),
+        task=rec_cfg.task,
+        data_task_name=rec_cfg.data_task_name,
+        layout_id=rec_cfg.layout_id,
+        goal_sequence=list(rec_cfg.goal_sequence),
+        fps=rec_cfg.fps,
+        episode_seconds=rec_cfg.episode_seconds,
+        reset_seconds=rec_cfg.reset_seconds,
+        confirm_episodes=rec_cfg.confirm_episodes,
+        display_data=rec_cfg.display_data,
+        preview=rec_cfg.preview,
         dry_run=bool(args.dry_run),
+        config_source_path=args.config,
     )
     if result["dry_run"]:
         plan = {k: v for k, v in result.items() if k != "dry_run"}
@@ -85,34 +60,19 @@ def register_data_parser(subparsers: argparse._SubParsersAction) -> None:
     data_p = subparsers.add_parser("data", help="只读采集、归档、合并与数据集切分")
     data_sub = data_p.add_subparsers(dest="data_cmd", required=True, metavar="<action>")
 
-    rec_p = data_sub.add_parser("record", help="只读单 CAN 采集标准 3 路数据集")
-    add_machine_options(rec_p)
-    rec_p.add_argument("--captures-dir", default=None)
-    rec_p.add_argument("--root", default=None)
-    rec_p.add_argument("--repo-id", default=None)
+    rec_p = data_sub.add_parser("record", help="只读单 CAN 采集标准 3 路数据集（配置驱动）")
     rec_p.add_argument(
-        "--task",
+        "--config",
         required=True,
-        help="写入 LeRobot 数据集每帧 task 字段的任务文本/自然语言指令（SmolVLA 训练与推理直接读取该字段）",
+        type=Path,
+        help="采集实验配置 YAML（如 configs/experiments/record.local.yaml）",
     )
     rec_p.add_argument(
-        "--data-task-name",
+        "--machine",
         default=None,
-        help="仅用于磁盘目录与 repo_id 的归档短名（仅允许字母/数字/下划线/点/连字符；--task 本身合规时可省略）",
+        help="本机硬件配置文件（默认自动查找 configs/machine.toml）",
     )
-    rec_p.add_argument("--layout-id", required=True)
-    rec_p.add_argument("--goal-region", default=None)
-    rec_p.add_argument("--goal-sequence", default=None)
-    rec_p.add_argument("--episodes", type=int, default=None)
-    rec_p.add_argument("--episode-seconds", type=float, default=None)
-    rec_p.add_argument("--fps", type=int, default=None)
-    rec_p.add_argument("--reset-seconds", type=float, default=0.0, help="每集保存后的定时复位时长（秒），默认 0（使用每集前后按键确认）")
-    rec_p.add_argument("--no-confirm", action="store_true", help="跳过每集开始前与结束后的按键确认")
-    rec_p.add_argument("--display-data", action="store_true", help="强制开启 LeRobot Rerun 可视化（默认检测到显示器时自动开启）")
-    rec_p.add_argument("--no-display-data", action="store_true", help="关闭 LeRobot Rerun 可视化")
-    rec_p.add_argument("--preview", action="store_true", help="开启 OpenCV 拼帧预览（默认关闭）")
-    rec_p.add_argument("--no-preview", action="store_true", help="关闭 OpenCV 拼帧预览")
-    rec_p.add_argument("--dry-run", action="store_true")
+    rec_p.add_argument("--dry-run", action="store_true", help="只解析并打印采集计划 JSON，不连接硬件、不写文件")
 
     pro_p = data_sub.add_parser("promote", help="校验并归档暂存数据集")
     pro_p.add_argument("root", type=Path)

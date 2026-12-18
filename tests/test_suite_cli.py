@@ -192,19 +192,30 @@ captures_dir = "{tmp_path / 'captures'}"
     )
     prompt = "Pick up the red cube and place it in the center box"
 
+    bad_yaml = tmp_path / "bad_record.yaml"
+    bad_yaml.write_text(
+        yaml.safe_dump(
+            {
+                "mode": "record",
+                "task": prompt,
+                "layout_id": "RedCube",
+                "goal_region": "center",
+                "episodes": 2,
+                "episode_seconds": 15.0,
+                "fps": 30,
+            }
+        ),
+        encoding="utf-8",
+    )
     assert (
         cli_main(
             [
                 "data",
                 "record",
+                "--config",
+                str(bad_yaml),
                 "--machine",
                 str(machine_toml),
-                "--task",
-                prompt,
-                "--layout-id",
-                "RedCube",
-                "--goal-region",
-                "center",
                 "--dry-run",
             ]
         )
@@ -212,21 +223,31 @@ captures_dir = "{tmp_path / 'captures'}"
     )
     capsys.readouterr()
 
+    good_yaml = tmp_path / "good_record.yaml"
+    good_yaml.write_text(
+        yaml.safe_dump(
+            {
+                "mode": "record",
+                "task": prompt,
+                "data_task_name": "PickCube2Box",
+                "layout_id": "RedCube",
+                "goal_region": "center",
+                "episodes": 2,
+                "episode_seconds": 15.0,
+                "fps": 30,
+            }
+        ),
+        encoding="utf-8",
+    )
     assert (
         cli_main(
             [
                 "data",
                 "record",
+                "--config",
+                str(good_yaml),
                 "--machine",
                 str(machine_toml),
-                "--task",
-                prompt,
-                "--data-task-name",
-                "PickCube2Box",
-                "--layout-id",
-                "RedCube",
-                "--goal-region",
-                "center",
                 "--dry-run",
             ]
         )
@@ -235,8 +256,16 @@ captures_dir = "{tmp_path / 'captures'}"
     plan = json.loads(capsys.readouterr().out)
     assert plan["task"] == prompt
     assert plan["data_task_name"] == "PickCube2Box"
+    assert plan["fps"] == 30
+    assert plan["episodes"] == 2
     assert Path(plan["root"]).name.endswith("_PickCube2Box_RedCube")
     assert plan["repo_id"].startswith("local/PickCube2Box_")
+    assert Path(plan["record_config"]).name == "record_config.yaml"
+
+    assert (
+        cli_main(["data", "record", "--config", str(good_yaml), "--task", prompt, "--layout-id", "RedCube"])
+        == EXIT_USAGE
+    )
 
 
 def test_cli_train_eval_replay_infer_plan_modes(tmp_path: Path) -> None:

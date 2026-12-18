@@ -700,15 +700,19 @@ def test_record_session_and_promote_separate_task_and_data_task_name(tmp_path: P
     archive.mkdir()
 
     ds_root = staging / "20261216_2020_PickCube2Box_RedCube"
+    cfg_src = tmp_path / "record.yaml"
+    cfg_src.write_text("# record snapshot\nmode: record\n", encoding="utf-8")
     kwargs = _record_kwargs(tmp_path, conn, name="unused", goals=["center"], events=_new_events())
     kwargs["root"] = ds_root
     kwargs["repo_id"] = "local/PickCube2Box_20261216_2020"
     kwargs["task"] = prompt
     kwargs["data_task_name"] = "PickCube2Box"
     kwargs["layout_id"] = "RedCube"
+    kwargs["config_source_path"] = cfg_src
 
     res = record_session(**kwargs)
     assert res["accepted"] == 1
+    assert (ds_root / "meta" / "record_config.yaml").read_text(encoding="utf-8") == "# record snapshot\nmode: record\n"
 
     reloaded = LeRobotDataset(repo_id="local/PickCube2Box_20261216_2020", root=ds_root)
     assert reloaded[0]["task"] == prompt

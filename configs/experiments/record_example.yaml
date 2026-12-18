@@ -1,0 +1,17 @@
+# 数据采集实验配置模板（无本机私人路径）
+# 复制为 record.local.yaml（已 gitignore）后修改参数并运行：
+#   piper-suite data record --config configs/experiments/record.local.yaml --dry-run
+#   piper-suite data record --config configs/experiments/record.local.yaml
+
+mode: record
+task: "Pick up the red cube and place it in the yellow box"
+data_task_name: PickCube2Box
+layout_id: RedCube
+goal_region: center            # left | center | right；若每集不同，改用 goal_sequence 列表并去掉本行
+fps: 30
+episodes: 20
+episode_seconds: 20.0
+reset_seconds: 0.0             # >0 时每集保存后自动复位等待对应秒数
+confirm_episodes: true         # true=每集前后按键确认；false=跳过确认（常配合 reset_seconds > 0）
+display_data: auto             # auto | true | false（LeRobot Rerun 实时预览）
+preview: false                 # true | false（OpenCV 拼帧预览，默认关闭）

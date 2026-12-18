@@ -18,7 +18,7 @@ piper-suite check config --machine configs/machine.toml
 piper-suite check can
 piper-suite check camera                             # 单从臂纯相机检查
 piper-suite check probe                              # 主从只读 CAN + 双相机探针
-piper-suite data record --task pickcube --layout-id layout-01 --goal-region center
+piper-suite data record --config configs/experiments/record.local.yaml
 piper-suite data promote <root>
 ```
 

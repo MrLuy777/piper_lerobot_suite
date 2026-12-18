@@ -595,6 +595,7 @@ def record_session(
     preview: bool = False,
     display_data: bool | None = None,
     dry_run: bool = False,
+    config_source_path: Path | str | None = None,
     connection_factory: Callable[[str], PiperConnection] = PiperConnection,
     robot_factory: Callable | None = None,
     teleop_factory: Callable | None = None,
@@ -647,6 +648,9 @@ def record_session(
         "teleoperator": "piper_leader",
         "robot": "piper_follower(passive_follow)",
     }
+    if config_source_path is not None:
+        plan["config"] = str(Path(config_source_path).resolve())
+        plan["record_config"] = str(root / "meta" / "record_config.yaml")
     if dry_run:
         return {"dry_run": True, **plan}
     if root.exists():
@@ -831,6 +835,8 @@ def record_session(
         writer = EpisodeWriter(dataset, root)
         writer.quality = quality
         write_collection_spec(root, plan)
+        if config_source_path is not None:
+            shutil.copy2(Path(config_source_path).resolve(), root / "meta" / "record_config.yaml")
 
         if preview and getattr(robot, "grabbers", None):
             live_preview = LivePreview(robot.grabbers, fps=30.0)
