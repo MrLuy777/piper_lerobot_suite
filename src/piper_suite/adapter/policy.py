@@ -19,8 +19,9 @@ from lerobot.policies.factory import (
 )
 from lerobot.policies.pretrained import PreTrainedPolicy
 
+from piper_suite.config.policy import validate_policy_contract
 from piper_suite.errors import RuntimeFailure, ValidationError
-from piper_suite.specs import ARM_DIM, IMAGE_KEYS, STATE_KEY
+from piper_suite.specs import ARM_DIM
 
 
 def resolve_device(name: str = "auto") -> torch.device:
@@ -159,57 +160,19 @@ class PolicyRunner:
         expected_image_shapes: Mapping[str, tuple[int, int]] | None = None,
     ) -> list[str]:
         """Verify policy ``input_features`` matches the standard 3-way Piper contract."""
-        features = self.input_features
-        rmap = self.rename_map
-        expected_keys = {STATE_KEY, *IMAGE_KEYS}
-        mapped_expected = {rmap.get(k, k): k for k in expected_keys}
-        problems: list[str] = []
-
-        missing = sorted(
-            f"{orig_key} (映射为 {policy_key})" if policy_key != orig_key else orig_key
-            for policy_key, orig_key in mapped_expected.items()
-            if policy_key not in features
+        cfg = self.policy.config
+        max_state_dim = getattr(cfg, "max_state_dim", None)
+        max_action_dim = getattr(cfg, "max_action_dim", None)
+        return validate_policy_contract(
+            self.input_features,
+            output_features=getattr(cfg, "output_features", None),
+            rename_map=self.rename_map,
+            empty_cameras=int(getattr(cfg, "empty_cameras", 0) or 0),
+            max_state_dim=int(max_state_dim) if max_state_dim is not None else None,
+            max_action_dim=int(max_action_dim) if max_action_dim is not None else None,
+            resizes_images=getattr(cfg, "resize_imgs_with_padding", None) is not None,
+            expected_image_shapes=expected_image_shapes,
         )
-        allow_empty_cams = bool(rmap) or int(getattr(self.policy.config, "empty_cameras", 0) or 0) > 0
-        extra = sorted(
-            key
-            for key in set(features) - set(mapped_expected)
-            if not (allow_empty_cams and key.startswith("observation.images."))
-        )
-        if missing:
-            problems.append(f"策略缺少标准输入特征：{', '.join(missing)}")
-        if extra:
-            problems.append(f"策略包含非标准输入特征（旧 8 路不兼容）：{', '.join(extra)}")
-
-        state_policy_key = rmap.get(STATE_KEY, STATE_KEY)
-        state_ft = features.get(state_policy_key)
-        if state_ft is not None:
-            state_shape = tuple(getattr(state_ft, "shape", None) or state_ft.get("shape", ()))
-            max_state_dim = getattr(self.policy.config, "max_state_dim", None)
-            if max_state_dim is not None:
-                if len(state_shape) != 1 or state_shape[0] < 1 or state_shape[0] > int(max_state_dim):
-                    problems.append(
-                        f"{STATE_KEY} 维度 {state_shape} 超出 max_state_dim={max_state_dim} 范围"
-                    )
-            elif state_shape != (ARM_DIM,):
-                problems.append(f"{STATE_KEY} 维度应为 ({ARM_DIM},)，当前为 {state_shape}")
-
-        resizes_images = getattr(self.policy.config, "resize_imgs_with_padding", None) is not None
-        if expected_image_shapes:
-            for cam_name, (exp_h, exp_w) in expected_image_shapes.items():
-                raw_key = cam_name if cam_name.startswith("observation.images.") else f"observation.images.{cam_name}"
-                policy_key = rmap.get(raw_key, raw_key)
-                ft = features.get(policy_key)
-                if ft is None:
-                    continue
-                shape = tuple(getattr(ft, "shape", None) or ft.get("shape", ()))
-                if resizes_images:
-                    if len(shape) != 3 or 3 not in (shape[0], shape[2]):
-                        problems.append(f"{raw_key} 形状 {shape} 不是有效 3 通道图像")
-                elif shape not in {(3, exp_h, exp_w), (exp_h, exp_w, 3)}:
-                    problems.append(f"{raw_key} 形状为 {shape}，与当前相机 {exp_h}x{exp_w} 不匹配")
-
-        return problems
 
     def reset(self) -> None:
         """Reset policy internal action chunk state for a new episode."""

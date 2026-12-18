@@ -48,7 +48,8 @@ ip -details link show can0
 - `state DOWN` → 按上面的 `ip link set` 三步重新拉起，注意 `down` 后才能改 bitrate；
 - 权限不足 → 用 `sudo`，或把当前用户加入有权限的组；
 - 有帧但 Hz 为 0 → 主臂静止时正常，先带动主臂和夹爪再测；
-- 命令只回「已终止」没有数字 → 少写 `timeout --foreground`，`wc` 被一起终止了。
+- 命令只回「已终止」没有数字 → 少写 `timeout --foreground`，`wc` 被一起终止了；
+- `candump ... | wc -l` 输出 `0` 但不确定是否真没帧 → 先跑 `scripts/check/can.sh` 确认接口 `UP`，再去掉 `| wc -l` 直接监听，防止 `candump` 报错退出被 `wc -l` 掩盖成 `0`（若需覆盖全部主臂帧，过滤可写为 `can0,155:7FF,156:7FF,157:7FF,159:7FF,151:7FF`）。
 
 ## 对应脚本
 

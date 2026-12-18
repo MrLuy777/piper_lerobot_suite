@@ -320,3 +320,134 @@ def test_cli_train_eval_replay_infer_plan_modes(tmp_path: Path) -> None:
         )
         == EXIT_OK
     )
+
+
+def test_cli_check_policy_inspects_contract_without_torch(tmp_path: Path, capsys) -> None:
+    import subprocess
+    import sys
+
+    step_dir = tmp_path / "000100"
+    ckpt = step_dir / "pretrained_model"
+    ckpt.mkdir(parents=True)
+    (ckpt / "config.json").write_text(
+        json.dumps(
+            {
+                "type": "act",
+                "chunk_size": 50,
+                "n_action_steps": 50,
+                "input_features": {
+                    STATE_KEY: {"type": "STATE", "shape": [7]},
+                    IMAGE_EXTERNAL_KEY: {"type": "VISUAL", "shape": [3, 64, 64]},
+                    IMAGE_WRIST_KEY: {"type": "VISUAL", "shape": [3, 64, 64]},
+                },
+                "output_features": {
+                    "action": {"type": "ACTION", "shape": [7]},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    assert cli_main(["check", "policy", str(step_dir), "--width", "64", "--height", "64"]) == EXIT_OK
+    report = json.loads(capsys.readouterr().out)
+    assert report["ok"] is True
+    assert report["policy_type"] == "act"
+    assert report["chunk_size"] == 50
+    assert report["n_action_steps"] == 50
+    assert report["output_features"]["action"]["shape"] == [7]
+
+    assert cli_main(["check", "policy", str(ckpt), "--width", "640", "--height", "480"]) == EXIT_VALIDATION
+    mismatch_report = json.loads(capsys.readouterr().out)
+    assert mismatch_report["ok"] is False
+    assert any("不匹配" in issue for issue in mismatch_report["issues"])
+
+    smolvla_ckpt = tmp_path / "smolvla_ckpt"
+    smolvla_ckpt.mkdir()
+    (smolvla_ckpt / "config.json").write_text(
+        json.dumps(
+            {
+                "type": "smolvla",
+                "chunk_size": 50,
+                "n_action_steps": 50,
+                "max_state_dim": 32,
+                "max_action_dim": 32,
+                "empty_cameras": 1,
+                "resize_imgs_with_padding": [512, 512],
+                "input_features": {
+                    STATE_KEY: {"type": "STATE", "shape": [7]},
+                    "observation.images.camera1": {"type": "VISUAL", "shape": [3, 256, 256]},
+                    "observation.images.camera2": {"type": "VISUAL", "shape": [3, 256, 256]},
+                    "observation.images.empty_camera_0": {"type": "VISUAL", "shape": [3, 480, 640]},
+                },
+                "output_features": {
+                    "action": {"type": "ACTION", "shape": [7]},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    (smolvla_ckpt / "policy_preprocessor.json").write_text(
+        json.dumps(
+            {
+                "name": "model",
+                "steps": [
+                    {
+                        "registry_name": "rename_observations_processor",
+                        "config": {
+                            "rename_map": {
+                                IMAGE_EXTERNAL_KEY: "observation.images.camera1",
+                                IMAGE_WRIST_KEY: "observation.images.camera2",
+                            }
+                        },
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert cli_main(["check", "policy", str(smolvla_ckpt), "--width", "640", "--height", "480"]) == EXIT_OK
+    smol_report = json.loads(capsys.readouterr().out)
+    assert smol_report["rename_map"][IMAGE_EXTERNAL_KEY] == "observation.images.camera1"
+
+    bad_ckpt = tmp_path / "bad_ckpt"
+    bad_ckpt.mkdir()
+    (bad_ckpt / "config.json").write_text(
+        json.dumps(
+            {
+                "type": "act",
+                "input_features": {
+                    STATE_KEY: {"type": "STATE", "shape": [7]},
+                    "observation.stream_hz": {"type": "STATE", "shape": [4]},
+                    IMAGE_EXTERNAL_KEY: {"type": "VISUAL", "shape": [3, 64, 64]},
+                    IMAGE_WRIST_KEY: {"type": "VISUAL", "shape": [3, 64, 64]},
+                },
+                "output_features": {},
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert cli_main(["check", "policy", str(bad_ckpt), "--width", "64", "--height", "64"]) == EXIT_VALIDATION
+    bad_report = json.loads(capsys.readouterr().out)
+    assert any("observation.stream_hz" in issue for issue in bad_report["issues"])
+    assert any("action" in issue for issue in bad_report["issues"])
+
+    assert cli_main(["check", "policy", str(tmp_path / "missing_ckpt")]) == EXIT_USAGE
+
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import sys; from piper_suite.cli.main import main; "
+                f"rc = main(['check', 'policy', {str(ckpt)!r}, '--width', '64', '--height', '64']); "
+                "assert rc == 0; "
+                "heavy = {'torch', 'lerobot', 'cv2', 'piper_sdk', 'pyarrow'}; "
+                "loaded = sorted(heavy & set(sys.modules)); "
+                "assert not loaded, f'unexpected heavy imports: {loaded}'"
+            ),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr

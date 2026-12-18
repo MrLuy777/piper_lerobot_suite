@@ -136,6 +136,12 @@ def register_check_parser(subparsers: argparse._SubParsersAction) -> None:
     ds_p.add_argument("root", type=Path, help="数据集根目录")
     ds_p.add_argument("--expect-episodes", type=int, default=None)
 
+    pol_p = check_sub.add_parser("policy", help="只读检查 checkpoint 特征契约、动作维度与分块参数")
+    pol_p.add_argument("checkpoint", type=Path, help="checkpoint 目录（pretrained_model 或包含它的 step 目录）")
+    pol_p.add_argument("--machine", default=None, help="本机硬件配置文件（默认 configs/machine.toml）")
+    pol_p.add_argument("--width", type=int, default=None, help="覆盖期望相机宽")
+    pol_p.add_argument("--height", type=int, default=None, help="覆盖期望相机高")
+
 
 def handle_check(args: argparse.Namespace) -> int:
     cmd = args.check_cmd
@@ -198,4 +204,19 @@ def handle_check(args: argparse.Namespace) -> int:
         report = validate_dataset(args.root, expect_episodes=args.expect_episodes)
         print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
         return EXIT_OK if report.ok else EXIT_VALIDATION
+    if cmd == "policy":
+        from piper_suite.config.policy import check_policy_checkpoint
+
+        machine = resolve_machine_config(
+            args.machine,
+            width_override=args.width,
+            height_override=args.height,
+        )
+        expected_cams = {
+            "external": (machine.external_camera.height, machine.external_camera.width),
+            "wrist": (machine.wrist_camera.height, machine.wrist_camera.width),
+        }
+        report = check_policy_checkpoint(args.checkpoint, expected_image_shapes=expected_cams)
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return EXIT_OK if report["ok"] else EXIT_VALIDATION
     raise RuntimeFailure(f"未知 check 子命令：{cmd}")

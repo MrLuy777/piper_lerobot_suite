@@ -19,6 +19,7 @@
 | [check-record](check-record.md) | 采集前硬件与配置联合验收 | 01/03 正式采集 |
 | `piper-suite data record`（[run-record](run-record.md)） | 只读采集标准 3 路数据集 | 01/03 正式采集 |
 | `piper-suite check dataset`（[check-dataset](check-dataset.md)） | 数据集完整性与强制标注校验 | 01/04 校验与归档 |
+| `piper-suite check policy`（[check-policy](check-policy.md)） | 只读检查 checkpoint 特征契约、动作维度与分块参数 | 03/02 单从臂接入 |
 | `piper-suite data promote`（[run-promote](run-promote.md)） | 数据集归档 | 01/04 校验与归档 |
 | `piper-suite data merge`（[run-merge](run-merge.md)） | 多数据集合并并重建注解 | 01/06 多数据集合并 |
 | `piper-suite data split`（[data-split](data-split.md)） | 按索引 / `layout_id` / `goal_region` 分层切分 | 02/02 正式训练 |
