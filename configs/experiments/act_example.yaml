@@ -1,13 +1,14 @@
 # 训练实验配置模板（无本机私人路径）
 # 运行时可通过 CLI 参数覆盖 dataset_root / output_parent，或复制为 *.local.yaml（已 gitignore）
+# 注意：ACT 不读取自然语言 `task` 字段，请仅用于单任务数据集（不要把多个不同指令的任务混在一起训）。
 
 experiment:
   mode: train
-  # 仅用于输出目录与运行名（<output_parent>/<YYYYMMDD_HHMM>_<train_task_name>），不进模型；
-  # 若使用 VLA/SmolVLA，进模型的是数据集中每帧的 task 字段。
+  # 仅用于输出目录与运行名（<output_parent>/<YYYYMMDD_HHMM>_<train_task_name>），不进模型
   train_task_name: pickcube_demo
   dataset_root: /path/to/datasets/pickcube_demo
   output_parent: /path/to/runs
+  # 示例模板步数；正式单任务 40~50+ 集建议设为 15000~20000（也可留空按 有效训练集数×300 自动推导）
   steps: 2400
   batch_size: 8
   # auto: 按设备能力自动选择（支持 CUDA bf16/fp16 时启用，CPU 回退 fp32）
@@ -24,12 +25,55 @@ policy:
   kl_weight: 10.0
 
 dataset:
-  use_imagenet_stats: false
+  # ACT 使用 ImageNet 预训练 ResNet18 骨干且 VISUAL=MEAN_STD，必须设为 true 对齐预训练输入分布
+  use_imagenet_stats: true
+  # 若只需从合并数据集中筛选单任务集号，可直接配原生白名单：episodes: [20, 21, ...]
+  # 按末尾留出 15% 集作不增广验证集，配合 eval_steps 在 Trackio 上报 eval/eval_loss
+  eval_split: 0.15
+  # 仅作用于训练集的在线视觉增广；涉及颜色区分的场景禁用 hue
+  image_transforms:
+    enable: true
+    backend: gpu
+    max_num_transforms: 3
+    random_order: true
+    tfs:
+      brightness:
+        weight: 1.0
+        type: ColorJitter
+        kwargs:
+          brightness: [0.85, 1.15]
+      contrast:
+        weight: 1.0
+        type: ColorJitter
+        kwargs:
+          contrast: [0.85, 1.15]
+      saturation:
+        weight: 0.5
+        type: ColorJitter
+        kwargs:
+          saturation: [0.8, 1.2]
+      hue:
+        weight: 0.0
+        type: ColorJitter
+        kwargs:
+          hue: [0.0, 0.0]
+      sharpness:
+        weight: 0.5
+        type: SharpnessJitter
+        kwargs:
+          sharpness: [0.7, 1.3]
+      affine:
+        weight: 1.0
+        type: RandomAffine
+        kwargs:
+          degrees: [-3.0, 3.0]
+          translate: [0.03, 0.03]
 
 num_workers: 4
 env_eval_freq: 0
 log_freq: 50
+eval_steps: 500
 save_freq: 400
 
 trackio:
-  enable: false
+  enable: true
