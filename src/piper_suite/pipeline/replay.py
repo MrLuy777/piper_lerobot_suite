@@ -175,7 +175,11 @@ def run_replay(
                 sleep(delay)
 
             bundle = robot.get_observation_bundle()
-            cmd_res = robot.send_vector_action(target.tolist(), now_s=bundle.host_time_s)
+            cmd_res = robot.send_vector_action(
+                target.tolist(),
+                now_s=bundle.host_time_s,
+                current_state=bundle.state,
+            )
             if cmd_res.limit_hits or cmd_res.step_hits:
                 clip_steps += 1
 
@@ -214,33 +218,45 @@ def run_replay(
         recorder.close()
         if not started_connected and robot.is_connected:
             robot.disconnect()
+        if steps > 0:
+            wall_s = mono() - started_wall
+            err_mat = np.stack(errors_abs) if errors_abs else np.zeros((1, 7), dtype=np.float64)
+            safety = robot.config.safety
+            metrics = {
+                "schema_version": 1,
+                "kind": "replay",
+                "created_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                "dataset": str(root),
+                "episode": episode,
+                "fps": fps,
+                "steps": steps,
+                "expected_steps": len(ep_data.actions),
+                "duration_s": round(steps / fps, 3),
+                "wall_s": round(wall_s, 3),
+                "ach_fps": round(steps / wall_s, 2) if wall_s > 0 else 0.0,
+                "late_steps": late_steps,
+                "clip_steps": clip_steps,
+                "stop_reason": stop_reason,
+                "safety": {
+                    "speed_mode": safety.speed_mode,
+                    "speed": safety.speed,
+                    "joint_step_rad": safety.joint_step_rad,
+                    "gripper_interval_s": safety.gripper_interval_s,
+                    "gripper_throttle_step_m": safety.gripper_throttle_step_m,
+                },
+                "tracking_error": {
+                    "joint_mae_rad": [round(float(v), 5) for v in err_mat[:, :6].mean(axis=0)],
+                    "joint_max_rad": [round(float(v), 5) for v in err_mat[:, :6].max(axis=0)],
+                    "gripper_mae_m": round(float(err_mat[:, 6].mean()), 5),
+                    "gripper_max_m": round(float(err_mat[:, 6].max()), 5),
+                },
+                "run_dir": str(out_dir),
+            }
+            metrics_path = out_dir / "replay_metrics.json"
+            metrics_path.write_text(
+                json.dumps(metrics, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8",
+            )
+            metrics["metrics_path"] = str(metrics_path)
 
-    wall_s = mono() - started_wall
-    err_mat = np.stack(errors_abs) if errors_abs else np.zeros((1, 7), dtype=np.float64)
-    metrics = {
-        "schema_version": 1,
-        "kind": "replay",
-        "created_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
-        "dataset": str(root),
-        "episode": episode,
-        "fps": fps,
-        "steps": steps,
-        "expected_steps": len(ep_data.actions),
-        "duration_s": round(steps / fps, 3),
-        "wall_s": round(wall_s, 3),
-        "ach_fps": round(steps / wall_s, 2) if wall_s > 0 else 0.0,
-        "late_steps": late_steps,
-        "clip_steps": clip_steps,
-        "stop_reason": stop_reason,
-        "tracking_error": {
-            "joint_mae_rad": [round(float(v), 5) for v in err_mat[:, :6].mean(axis=0)],
-            "joint_max_rad": [round(float(v), 5) for v in err_mat[:, :6].max(axis=0)],
-            "gripper_mae_m": round(float(err_mat[:, 6].mean()), 5),
-            "gripper_max_m": round(float(err_mat[:, 6].max()), 5),
-        },
-        "run_dir": str(out_dir),
-    }
-    metrics_path = out_dir / "replay_metrics.json"
-    metrics_path.write_text(json.dumps(metrics, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    metrics["metrics_path"] = str(metrics_path)
     return metrics

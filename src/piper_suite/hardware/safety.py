@@ -127,6 +127,27 @@ def adaptive_speed(
     return int(min(max(round(percent), int(low)), int(high)))
 
 
+def effective_joint_step(
+    command: Sequence[float],
+    previous: Sequence[float],
+    current_state: Sequence[float] | None = None,
+    *,
+    num_joints: int = 6,
+) -> float:
+    """Return max joint delta between cmd-step and current tracking gap for adaptive speed."""
+    cmd_step = max(
+        abs(float(a) - float(b))
+        for a, b in zip(command[:num_joints], previous[:num_joints], strict=True)
+    )
+    if current_state is None:
+        return cmd_step
+    state_gap = max(
+        abs(float(a) - float(s))
+        for a, s in zip(command[:num_joints], current_state[:num_joints], strict=True)
+    )
+    return max(cmd_step, state_gap)
+
+
 @dataclass
 class GripperThrottle:
     """Deadband + minimum-interval state machine to avoid 0x159 gripper jitter."""

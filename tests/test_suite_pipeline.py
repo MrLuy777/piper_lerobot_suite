@@ -483,3 +483,58 @@ def test_policy_runner_and_eval_and_infer_support_smolvla_rename_map_and_task(tm
     assert eval_res["mean"] == 0.0
     assert seen_raw and seen_raw[0]["task"] == ["pickcube", "pickcube"]
     assert IMAGE_EXTERNAL_KEY in seen_raw[0] and "observation.images.camera3" not in seen_raw[0]
+
+
+def test_infer_writes_summary_and_metrics_on_keyboard_interrupt(tmp_path: Path) -> None:
+    ds_root = _make_standard_dataset(tmp_path / "ds", episodes=1, frames_per_ep=4, fps=10)
+    ds_meta = LeRobotDatasetMetadata("local/pipe_test", root=str(ds_root))
+
+    ckpt_dir = tmp_path / "ckpt" / "pretrained_model"
+    cfg = ACTConfig(
+        device="cpu",
+        input_features={
+            STATE_KEY: PolicyFeature(type=FeatureType.STATE, shape=(7,)),
+            IMAGE_EXTERNAL_KEY: PolicyFeature(type=FeatureType.VISUAL, shape=(3, 64, 64)),
+            IMAGE_WRIST_KEY: PolicyFeature(type=FeatureType.VISUAL, shape=(3, 64, 64)),
+        },
+        output_features={"action": PolicyFeature(type=FeatureType.ACTION, shape=(7,))},
+        chunk_size=4,
+        n_action_steps=2,
+    )
+    policy = make_policy(cfg, ds_meta=ds_meta)
+    pre, post = make_pre_post_processors(cfg, dataset_stats=ds_meta.stats)
+    policy.save_pretrained(ckpt_dir)
+    pre.save_pretrained(ckpt_dir)
+    post.save_pretrained(ckpt_dir)
+    (ckpt_dir / "train_config.json").write_text(
+        json.dumps({"dataset": {"root": str(ds_root)}}),
+        encoding="utf-8",
+    )
+
+    robot, _ = _make_mock_robot(execute=False)
+    calls = {"n": 0}
+    orig_get = robot.get_observation_bundle
+
+    def interrupt_on_third():
+        calls["n"] += 1
+        if calls["n"] >= 3:
+            raise KeyboardInterrupt
+        return orig_get()
+
+    robot.get_observation_bundle = interrupt_on_third  # type: ignore[method-assign]
+    run_dir = tmp_path / "infer_int"
+    with pytest.raises(KeyboardInterrupt):
+        run_inference(
+            robot,
+            ckpt_dir,
+            episodes=1,
+            seconds=2.0,
+            device="cpu",
+            run_dir=run_dir,
+            sleep=lambda _: None,
+        )
+
+    summary = json.loads((run_dir / "infer_summary.json").read_text(encoding="utf-8"))
+    assert summary["stop_reason"] == "interrupt"
+    assert summary["episodes"][0]["steps"] == 2
+    assert (run_dir / "metrics.json").is_file()

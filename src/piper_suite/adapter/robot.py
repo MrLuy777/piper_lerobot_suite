@@ -25,16 +25,17 @@ from piper_suite.hardware.camera import (
 from piper_suite.hardware.can import PiperConnection, RawArmFrame
 from piper_suite.hardware.safety import (
     DEFAULT_GRIPPER_STEP_M,
-    DEFAULT_JOINT_STEP_RAD,
     GripperThrottle,
     adaptive_speed,
     clamp_limits,
+    effective_joint_step,
     limit_step,
 )
 from piper_suite.specs import (
     ARM_DIM,
     ARM_NAMES,
     GRIPPER_INDEX,
+    GRIPPER_LIMIT_M,
     NUM_JOINTS,
     mechanical_limits,
     raw_arm_to_si,
@@ -46,20 +47,21 @@ class SafetyConfig:
     """Runtime safety guard parameters enforced by ``PiperFollower``."""
 
     limits: list[tuple[float, float]] = field(default_factory=mechanical_limits)
-    joint_step_rad: float = DEFAULT_JOINT_STEP_RAD
+    joint_step_rad: float = 0.08
     gripper_step_m: float = DEFAULT_GRIPPER_STEP_M
     state_timeout_s: float = 0.1
     camera_timeout_s: float = 0.5
     max_camera_skew_s: float = 0.08
     speed_mode: str = "auto"
-    speed: int = 50
+    speed: int = 80
     speed_min: int = 3
     speed_gain: float = 1.0
     max_joint_spd: float = 3.0
     control_fps: float = 30.0
     gripper_effort: int = 1000
     gripper_deadband_m: float = 0.0005
-    gripper_interval_s: float = 0.3
+    gripper_interval_s: float = 0.1
+    gripper_throttle_step_m: float = GRIPPER_LIMIT_M
     disable_gripper: bool = False
 
 
@@ -156,12 +158,13 @@ class PiperFollower(Robot):
         self._owns_grabbers = grabbers is None
         self._connected = False
         self._last_command: list[float] | None = None
+        self._last_state: list[float] | None = None
         # Optional per-observation hook (e.g. collection quality telemetry).
         self.telemetry_sink: Callable[[ObservationBundle], None] | None = None
         self._gripper_throttle = GripperThrottle(
             deadband_m=config.safety.gripper_deadband_m,
             min_interval_s=config.safety.gripper_interval_s,
-            max_step_m=config.safety.gripper_step_m,
+            max_step_m=config.safety.gripper_throttle_step_m,
             disabled=config.safety.disable_gripper,
         )
 
@@ -253,9 +256,11 @@ class PiperFollower(Robot):
                     mono=self._mono,
                 )
                 self._last_command = [float(x) for x in baseline]
+                self._last_state = [float(x) for x in baseline]
             else:
                 state = raw_arm_to_si(frame.state_joints, frame.state_gripper)
                 self._last_command = [float(x) for x in state]
+                self._last_state = [float(x) for x in state]
 
             self._connected = True
         except Exception:
@@ -321,6 +326,7 @@ class PiperFollower(Robot):
             )
 
         state = raw_arm_to_si(arm_frame.state_joints, arm_frame.state_gripper)
+        self._last_state = [float(x) for x in state]
         observation: dict[str, Any] = {
             name: float(state[idx]) for idx, name in enumerate(ARM_NAMES)
         }
@@ -365,6 +371,7 @@ class PiperFollower(Robot):
         target: Sequence[float],
         *,
         now_s: float | None = None,
+        current_state: Sequence[float] | None = None,
     ) -> CommandStepResult:
         """Apply safety filters and write CAN commands when ``execute=True``."""
         if not self._connected or self._connection is None:
@@ -372,7 +379,8 @@ class PiperFollower(Robot):
 
         command, limit_hits, step_hits = self.filter_action(target)
         prev = self._last_command if self._last_command is not None else command
-        step_size = max(abs(a - b) for a, b in zip(command[:NUM_JOINTS], prev[:NUM_JOINTS], strict=True))
+        state_ref = current_state if current_state is not None else self._last_state
+        step_size = effective_joint_step(command, prev, state_ref, num_joints=NUM_JOINTS)
         self._last_command = list(command)
 
         if not self.config.execute:

@@ -8,8 +8,10 @@
 piper-suite infer --checkpoint <.../pretrained_model> \
   [--machine configs/machine.toml] [--dataset <数据集根>] \
   [--execute] [--fps <默认继承训练集>] [--seconds 20] [--episodes 1] \
-  [--n-action-steps N] [--device auto|cpu|cuda] [--task "<自然语言指令>"] \
-  [--speed-mode auto|fixed] [--speed 50] [--no-gripper] \
+  [--n-action-steps N] [--temporal-ensemble-coeff 0.01] \
+  [--device auto|cpu|cuda] [--task "<自然语言指令>"] \
+  [--speed-mode auto|fixed] [--speed 80] [--joint-step-rad 0.08] \
+  [--gripper-interval 0.1] [--no-gripper] \
   [--record] [--layout <id>] [--operator <name>] \
   [--label success|fail] [--failure-mode <类别>] [--no-label] \
   [--plan] [--yes]

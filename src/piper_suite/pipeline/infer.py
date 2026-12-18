@@ -211,7 +211,7 @@ def _run_single_episode(
     task: str = "",
     mono: Callable[[], float],
     sleep: Callable[[float], None],
-) -> dict[str, Any]:
+) -> tuple[dict[str, Any], bool]:
     runner.reset()
     ep_video = (
         AsyncVideoAndLogRecorder(
@@ -237,6 +237,7 @@ def _run_single_episode(
     steps = 0
     stop_reason = "done"
     stop_detail: dict[str, Any] | None = None
+    interrupted = False
     ep_started_wall = mono()
     next_tick = ep_started_wall
 
@@ -267,7 +268,11 @@ def _run_single_episode(
                 stop_detail = {"predict_ms": round(pred.latency_ms, 2)}
                 break
 
-            cmd_res = robot.send_vector_action(pred.action.tolist(), now_s=bundle.host_time_s)
+            cmd_res = robot.send_vector_action(
+                pred.action.tolist(),
+                now_s=bundle.host_time_s,
+                current_state=bundle.state,
+            )
             if cmd_res.limit_hits:
                 clip_limit_steps += 1
             if cmd_res.step_hits:
@@ -317,39 +322,45 @@ def _run_single_episode(
             if next_tick < now_mono:
                 late_steps += int((now_mono - next_tick) / period) + 1
                 next_tick = now_mono + period
+    except KeyboardInterrupt:
+        stop_reason = "interrupt"
+        interrupted = True
     finally:
         if ep_video is not None:
             ep_video.close()
 
     wall_s = mono() - ep_started_wall
     success, failure_mode = _resolve_episode_outcome(ep_idx, stop_reason, episode_labeler, failure_counts)
-    return {
-        "episode": ep_idx,
-        "steps": steps,
-        "duration_s": round(steps / control_fps, 2),
-        "wall_s": round(wall_s, 2),
-        "ach_fps": round(steps / wall_s, 2) if wall_s > 0 else 0.0,
-        "late_steps": late_steps,
-        "refill_steps": refill_steps,
-        "predict_ms": {
-            "p50": round(float(np.percentile(predict_times, 50)), 2) if predict_times else None,
-            "p95": round(float(np.percentile(predict_times, 95)), 2) if predict_times else None,
-            "max": round(float(max(predict_times)), 2) if predict_times else None,
+    return (
+        {
+            "episode": ep_idx,
+            "steps": steps,
+            "duration_s": round(steps / control_fps, 2),
+            "wall_s": round(wall_s, 2),
+            "ach_fps": round(steps / wall_s, 2) if wall_s > 0 else 0.0,
+            "late_steps": late_steps,
+            "refill_steps": refill_steps,
+            "predict_ms": {
+                "p50": round(float(np.percentile(predict_times, 50)), 2) if predict_times else None,
+                "p95": round(float(np.percentile(predict_times, 95)), 2) if predict_times else None,
+                "max": round(float(max(predict_times)), 2) if predict_times else None,
+            },
+            "clip": {
+                "limit_steps": clip_limit_steps,
+                "step_steps": clip_step_steps,
+                "max_streak": max_streak,
+                "hit_positions": hit_positions,
+            },
+            "action": action_statistics(action_rows, band) if action_rows else None,
+            "first_chunk": action_statistics(action_rows[:window], band) if action_rows else None,
+            "cmd": action_statistics(cmd_rows, band) if cmd_rows else None,
+            "stop_reason": stop_reason,
+            "stop_detail": stop_detail,
+            "success": success,
+            "failure_mode": failure_mode,
         },
-        "clip": {
-            "limit_steps": clip_limit_steps,
-            "step_steps": clip_step_steps,
-            "max_streak": max_streak,
-            "hit_positions": hit_positions,
-        },
-        "action": action_statistics(action_rows, band) if action_rows else None,
-        "first_chunk": action_statistics(action_rows[:window], band) if action_rows else None,
-        "cmd": action_statistics(cmd_rows, band) if cmd_rows else None,
-        "stop_reason": stop_reason,
-        "stop_detail": stop_detail,
-        "success": success,
-        "failure_mode": failure_mode,
-    }
+        interrupted,
+    )
 
 
 def run_inference(
@@ -361,6 +372,7 @@ def run_inference(
     seconds: float = 20.0,
     episodes: int = 1,
     n_action_steps: int | None = None,
+    temporal_ensemble_coeff: float | None = None,
     device: str = "auto",
     seed: int = 1000,
     max_clip_streak: int = 10,
@@ -395,6 +407,7 @@ def run_inference(
         ckpt_path,
         device=device,
         n_action_steps=n_action_steps,
+        temporal_ensemble_coeff=temporal_ensemble_coeff,
     )
     resolved_task = resolve_infer_task(task, ds_root, runner)
     expected_cams = {name: (cfg.height, cfg.width) for name, cfg in robot.config.cameras.items()}
@@ -417,6 +430,7 @@ def run_inference(
             "fps": control_fps,
             "chunk_size": runner.chunk_size,
             "n_action_steps": runner.n_action_steps,
+            "temporal_ensemble_coeff": getattr(runner.policy.config, "temporal_ensemble_coeff", None),
             "episodes": episodes,
             "seconds": seconds,
             "limits": [
@@ -439,28 +453,31 @@ def run_inference(
     total_steps = round(seconds * control_fps) if seconds > 0 else None
 
     recorder = AsyncVideoAndLogRecorder(jsonl_path=out_dir / "infer.jsonl")
+    interrupted = False
     try:
         for ep_idx in range(episodes):
-            episode_results.append(
-                _run_single_episode(
-                    ep_idx=ep_idx,
-                    robot=robot,
-                    runner=runner,
-                    recorder=recorder,
-                    out_dir=out_dir,
-                    control_fps=control_fps,
-                    total_steps=total_steps,
-                    max_clip_streak=max_clip_streak,
-                    predict_limit_ms=predict_limit_ms,
-                    record_video=record_video,
-                    band=band,
-                    episode_labeler=episode_labeler,
-                    failure_counts=failure_counts,
-                    task=resolved_task,
-                    mono=mono,
-                    sleep=sleep,
-                )
+            ep_result, ep_interrupted = _run_single_episode(
+                ep_idx=ep_idx,
+                robot=robot,
+                runner=runner,
+                recorder=recorder,
+                out_dir=out_dir,
+                control_fps=control_fps,
+                total_steps=total_steps,
+                max_clip_streak=max_clip_streak,
+                predict_limit_ms=predict_limit_ms,
+                record_video=record_video,
+                band=band,
+                episode_labeler=episode_labeler,
+                failure_counts=failure_counts,
+                task=resolved_task,
+                mono=mono,
+                sleep=sleep,
             )
+            episode_results.append(ep_result)
+            if ep_interrupted:
+                interrupted = True
+                break
     finally:
         recorder.close()
         if not started_connected and robot.is_connected:
@@ -470,6 +487,7 @@ def run_inference(
     successes = sum(1 for ep in labeled if ep["success"] is True)
     success_rate = round(successes / len(labeled), 4) if labeled else None
 
+    safety = robot.config.safety
     summary = {
         "schema_version": 2,
         "kind": "infer",
@@ -484,6 +502,14 @@ def run_inference(
         "fps": control_fps,
         "chunk_size": runner.chunk_size,
         "n_action_steps": runner.n_action_steps,
+        "temporal_ensemble_coeff": getattr(runner.policy.config, "temporal_ensemble_coeff", None),
+        "safety": {
+            "speed_mode": safety.speed_mode,
+            "speed": safety.speed,
+            "joint_step_rad": safety.joint_step_rad,
+            "gripper_interval_s": safety.gripper_interval_s,
+            "gripper_throttle_step_m": safety.gripper_throttle_step_m,
+        },
         "limits": [
             {"name": name, "low": lo, "high": hi}
             for name, (lo, hi) in zip(ARM_NAMES, limits, strict=True)
@@ -516,4 +542,6 @@ def run_inference(
         encoding="utf-8",
     )
     summary["metrics_path"] = str(out_dir / "metrics.json")
+    if interrupted:
+        raise KeyboardInterrupt
     return summary

@@ -80,6 +80,7 @@ class PolicyRunner:
         *,
         device: str = "auto",
         n_action_steps: int | None = None,
+        temporal_ensemble_coeff: float | None = None,
         use_amp: bool | None = None,
         ds_meta: Any | None = None,
     ) -> PolicyRunner:
@@ -94,7 +95,16 @@ class PolicyRunner:
         cfg.pretrained_path = ckpt_path
 
         chunk_size = getattr(cfg, "chunk_size", None)
-        if n_action_steps is not None and hasattr(cfg, "n_action_steps"):
+        if temporal_ensemble_coeff is not None:
+            if not hasattr(cfg, "temporal_ensemble_coeff"):
+                raise ValidationError(f"当前策略 {cfg.type} 不支持 temporal_ensemble_coeff")
+            coeff = float(temporal_ensemble_coeff)
+            if coeff < 0:
+                raise ValidationError(f"temporal_ensemble_coeff 不能为负，收到 {coeff}")
+            cfg.temporal_ensemble_coeff = coeff
+            if hasattr(cfg, "n_action_steps"):
+                cfg.n_action_steps = 1
+        elif n_action_steps is not None and hasattr(cfg, "n_action_steps"):
             steps = int(n_action_steps)
             if steps < 1:
                 raise ValidationError(f"n_action_steps 必须是正整数，收到 {steps}")
@@ -136,6 +146,8 @@ class PolicyRunner:
 
     @property
     def n_action_steps(self) -> int:
+        if getattr(self.policy.config, "temporal_ensemble_coeff", None) is not None:
+            return 1
         return max(int(getattr(self.policy.config, "n_action_steps", 1) or 1), 1)
 
     @property

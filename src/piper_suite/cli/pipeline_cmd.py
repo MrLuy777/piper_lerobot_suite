@@ -58,7 +58,12 @@ def register_pipeline_parsers(subparsers: argparse._SubParsersAction) -> None:
     rep_p.add_argument("--episode", type=int, default=0)
     rep_p.add_argument("--fps", type=float, default=None)
     rep_p.add_argument("--speed-mode", default="auto", choices=("auto", "fixed"))
-    rep_p.add_argument("--speed", type=int, default=50)
+    rep_p.add_argument("--speed", type=int, default=80)
+    rep_p.add_argument("--speed-min", type=int, default=3)
+    rep_p.add_argument("--speed-gain", type=float, default=1.0)
+    rep_p.add_argument("--max-joint-spd", type=float, default=3.0)
+    rep_p.add_argument("--joint-step-rad", type=float, default=0.08)
+    rep_p.add_argument("--gripper-interval", type=float, default=0.1)
     rep_p.add_argument("--max-start-delta", type=float, default=15.0)
     rep_p.add_argument("--captures-dir", default=None)
     rep_p.add_argument("--run-dir", default=None, type=Path)
@@ -75,6 +80,12 @@ def register_pipeline_parsers(subparsers: argparse._SubParsersAction) -> None:
     inf_p.add_argument("--seconds", type=float, default=20.0)
     inf_p.add_argument("--episodes", type=int, default=1)
     inf_p.add_argument("--n-action-steps", type=int, default=None)
+    inf_p.add_argument(
+        "--temporal-ensemble-coeff",
+        type=float,
+        default=None,
+        help="ACT 时序集成平滑系数（如 0.01；启用时自动将 n_action_steps 设为 1）",
+    )
     inf_p.add_argument("--device", default="auto", choices=("auto", "cpu", "cuda"))
     inf_p.add_argument("--seed", type=int, default=1000)
     inf_p.add_argument(
@@ -85,10 +96,12 @@ def register_pipeline_parsers(subparsers: argparse._SubParsersAction) -> None:
     inf_p.add_argument("--max-clip-streak", type=int, default=10)
     inf_p.add_argument("--predict-limit-ms", type=float, default=1000.0)
     inf_p.add_argument("--speed-mode", default="auto", choices=("auto", "fixed"))
-    inf_p.add_argument("--speed", type=int, default=50)
+    inf_p.add_argument("--speed", type=int, default=80)
     inf_p.add_argument("--speed-min", type=int, default=3)
     inf_p.add_argument("--speed-gain", type=float, default=1.0)
     inf_p.add_argument("--max-joint-spd", type=float, default=3.0)
+    inf_p.add_argument("--joint-step-rad", type=float, default=0.08)
+    inf_p.add_argument("--gripper-interval", type=float, default=0.1)
     inf_p.add_argument("--no-gripper", action="store_true")
     inf_p.add_argument("--record", action="store_true")
     inf_p.add_argument("--captures-dir", default=None)
@@ -182,7 +195,15 @@ def handle_replay(args: argparse.Namespace) -> int:
         PiperFollowerConfig.from_machine_config(
             machine,
             execute=True,
-            safety=SafetyConfig(speed_mode=args.speed_mode, speed=args.speed),
+            safety=SafetyConfig(
+                speed_mode=args.speed_mode,
+                speed=args.speed,
+                speed_min=args.speed_min,
+                speed_gain=args.speed_gain,
+                max_joint_spd=args.max_joint_spd,
+                joint_step_rad=args.joint_step_rad,
+                gripper_interval_s=args.gripper_interval,
+            ),
         )
     )
     result = run_replay(
@@ -232,6 +253,8 @@ def handle_infer(args: argparse.Namespace) -> int:
                 speed_min=args.speed_min,
                 speed_gain=args.speed_gain,
                 max_joint_spd=args.max_joint_spd,
+                joint_step_rad=args.joint_step_rad,
+                gripper_interval_s=args.gripper_interval,
                 disable_gripper=bool(args.no_gripper),
             ),
         )
@@ -254,6 +277,7 @@ def handle_infer(args: argparse.Namespace) -> int:
         seconds=args.seconds,
         episodes=args.episodes,
         n_action_steps=args.n_action_steps,
+        temporal_ensemble_coeff=args.temporal_ensemble_coeff,
         device=args.device,
         seed=args.seed,
         max_clip_streak=args.max_clip_streak,

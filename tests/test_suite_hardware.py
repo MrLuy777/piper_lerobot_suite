@@ -45,6 +45,7 @@ from piper_suite.hardware.safety import (
     action_statistics,
     adaptive_speed,
     clamp_limits,
+    effective_joint_step,
     envelope_from_stats,
     intersect_limits,
     limit_step,
@@ -126,6 +127,9 @@ def test_safety_envelope_clamp_step_and_speed() -> None:
 
     assert adaptive_speed(0.003, 1.0 / 30.0) == 3
     assert adaptive_speed(0.05, 1.0 / 30.0) == 50
+
+    assert effective_joint_step([0.05] + [0.0] * 6, [0.0] * 7) == pytest.approx(0.05)
+    assert effective_joint_step([0.05] + [0.0] * 6, [0.05] * 7, [-0.25] + [0.0] * 6) == pytest.approx(0.30)
 
 
 def test_safety_rejects_disjoint_envelope() -> None:

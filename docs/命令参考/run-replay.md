@@ -20,7 +20,8 @@ scripts/run/replay.sh --dataset <数据集根> [--episode 0] [--fps 30] [--recor
 | `--dataset <路径>` | 标准 3 路数据集根目录 | 必填 |
 | `--episode <N>` | 回放的 episode 索引 | `0` |
 | `--fps <值>` | 覆盖数据集 `meta/info.json` 帧率 | 数据集值 |
-| `--speed-mode auto\|fixed` / `--speed <0-100>` | CAN 速度模式与固定百分比 | `auto` / `50` |
+| `--speed-mode auto\|fixed` / `--speed <0-100>` | CAN 速度模式与最高/固定百分比 | `auto` / `80` |
+| `--joint-step-rad <rad>` / `--gripper-interval <s>` | 单步关节限幅与夹爪最小发送间隔 | `0.08` / `0.1` |
 | `--max-start-delta <度>` | 起播最大关节角偏差阈值 | `15.0` |
 | `--record` | 同步异步录制轨迹日志与双路并排视频 | 关闭 |
 | `--run-dir <路径>` / `--captures-dir <路径>` | 回放日志输出目录 | `captures/replay_*` |

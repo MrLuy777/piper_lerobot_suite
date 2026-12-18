@@ -282,3 +282,82 @@ def test_policy_runner_contract_rejects_legacy_8_features(tmp_path) -> None:
     problems = runner.validate_contract({"external": (480, 640), "wrist": (480, 640)})
     assert any("observation.stream_hz" in p for p in problems)
     assert isinstance(torch.device("cpu"), torch.device)
+
+
+def test_piper_follower_adaptive_speed_catches_up_lag_and_fast_gripper(tmp_path) -> None:
+    machine = MachineConfig(
+        can_interface="can0",
+        external_camera=CameraConfig("/dev/video0", 640, 480, 30),
+        wrist_camera=CameraConfig("/dev/video2", 640, 480, 30),
+        data_dir=tmp_path,
+        captures_dir=tmp_path,
+    )
+    limits = [(-1.0, 1.0)] * 6 + [(0.0, 0.068)]
+    safety = SafetyConfig(limits=limits)
+    cfg = PiperFollowerConfig.from_machine_config(machine, execute=True, safety=safety)
+    arm = _make_mock_arm(state_deg=(0.0, 0.0, 0.0, 0.0, 0.0, 0.0), gripper_mm=65.0)
+    conn = PiperConnection("can0", interface_factory=lambda can_name: arm)
+    grabbers = {"external": _FakeGrabber(480, 640), "wrist": _FakeGrabber(480, 640)}
+
+    robot = PiperFollower(cfg, connection=conn, grabbers=grabbers, sleep=lambda _: None)
+    robot.connect()
+    try:
+        # Advance _last_command near 0.30 rad while physical state stays at 0.0 rad
+        robot._last_command = [0.30] + [0.0] * 5 + [0.065]
+        res = robot.send_vector_action(
+            [0.30] + [0.0] * 5 + [0.065],
+            now_s=100.0,
+            current_state=[0.0] * 6 + [0.065],
+        )
+        # Even though cmd_step is 0, tracking lag (0.30 rad) boosts speed to safety.speed (80)
+        assert res.speed_pct == 80
+
+        # Gripper closes from 0.065 -> 0.025: tick 0 sends 0.055, and after 0.11s sends 0.025 directly
+        r0 = robot.send_vector_action([0.0] * 6 + [0.025], now_s=101.0, current_state=[0.0] * 7)
+        assert r0.gripper_sent is True
+        for k in range(1, 3):
+            rk = robot.send_vector_action([0.0] * 6 + [0.025], now_s=101.0 + k * 0.033, current_state=[0.0] * 7)
+            assert rk.gripper_sent is False
+        r3 = robot.send_vector_action([0.0] * 6 + [0.025], now_s=101.11, current_state=[0.0] * 7)
+        assert r3.gripper_sent is True
+        assert arm.GripperCtrl.call_args_list[-1].args[0] == 25_000
+    finally:
+        robot.disconnect()
+
+
+def test_policy_runner_enables_temporal_ensemble_override(tmp_path) -> None:
+    ds_meta = SimpleNamespace(
+        stats={
+            STATE_KEY: {"mean": np.zeros(7), "std": np.ones(7), "min": -np.ones(7), "max": np.ones(7)},
+            "action": {"mean": np.zeros(7), "std": np.ones(7), "min": -np.ones(7), "max": np.ones(7)},
+            IMAGE_EXTERNAL_KEY: {"mean": np.zeros((3, 1, 1)), "std": np.ones((3, 1, 1)), "min": np.zeros((3, 1, 1)), "max": np.ones((3, 1, 1))},
+            IMAGE_WRIST_KEY: {"mean": np.zeros((3, 1, 1)), "std": np.ones((3, 1, 1)), "min": np.zeros((3, 1, 1)), "max": np.ones((3, 1, 1))},
+        },
+        features={
+            STATE_KEY: {"dtype": "float32", "shape": (7,), "names": list(ARM_NAMES)},
+            "action": {"dtype": "float32", "shape": (7,), "names": list(ARM_NAMES)},
+            IMAGE_EXTERNAL_KEY: {"dtype": "video", "shape": (64, 64, 3), "names": ["h", "w", "c"]},
+            IMAGE_WRIST_KEY: {"dtype": "video", "shape": (64, 64, 3), "names": ["h", "w", "c"]},
+        },
+    )
+    cfg = ACTConfig(
+        device="cpu",
+        input_features={
+            STATE_KEY: PolicyFeature(type=FeatureType.STATE, shape=(7,)),
+            IMAGE_EXTERNAL_KEY: PolicyFeature(type=FeatureType.VISUAL, shape=(3, 64, 64)),
+            IMAGE_WRIST_KEY: PolicyFeature(type=FeatureType.VISUAL, shape=(3, 64, 64)),
+        },
+        output_features={"action": PolicyFeature(type=FeatureType.ACTION, shape=(7,))},
+        chunk_size=6,
+        n_action_steps=5,
+    )
+    ckpt = tmp_path / "act_ckpt"
+    policy = make_policy(cfg, ds_meta=ds_meta)
+    pre, post = make_pre_post_processors(cfg, dataset_stats=ds_meta.stats)
+    policy.save_pretrained(ckpt)
+    pre.save_pretrained(ckpt)
+    post.save_pretrained(ckpt)
+
+    runner = PolicyRunner.from_pretrained(ckpt, device="cpu", temporal_ensemble_coeff=0.01)
+    assert runner.n_action_steps == 1
+    assert hasattr(runner.policy, "temporal_ensembler")
