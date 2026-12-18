@@ -170,24 +170,22 @@ def test_train_pipeline_renders_split_respects_precision_and_writes_manifest(tmp
     ds_root = _make_standard_dataset(tmp_path / "ds", episodes=3, frames_per_ep=4, fps=10)
     runs_dir = tmp_path / "runs"
     cfg_path = tmp_path / "train.yaml"
-    cfg_path.write_text(
-        yaml.safe_dump(
-            {
-                "experiment": {
-                    "mode": "train",
-                    "task_name": "cube_test",
-                    "dataset_root": str(ds_root),
-                    "output_parent": str(runs_dir),
-                    "steps": 100,
-                    "batch_size": 4,
-                    "precision": "fp32",
-                    "holdout_layout_ids": ["layout-B"],
-                },
-                "policy": {"type": "act", "device": "cpu"},
-            }
-        ),
-        encoding="utf-8",
+    raw_yaml = "# keep original comments\n" + yaml.safe_dump(
+        {
+            "experiment": {
+                "mode": "train",
+                "task_name": "cube_test",
+                "dataset_root": str(ds_root),
+                "output_parent": str(runs_dir),
+                "steps": 100,
+                "batch_size": 4,
+                "precision": "fp32",
+                "holdout_layout_ids": ["layout-B"],
+            },
+            "policy": {"type": "act", "device": "cpu"},
+        }
     )
+    cfg_path.write_text(raw_yaml, encoding="utf-8")
 
     seen_env: dict[str, str] = {}
 
@@ -204,7 +202,12 @@ def test_train_pipeline_renders_split_respects_precision_and_writes_manifest(tmp
     assert manifest["dataset"]["train_episodes"] == [0, 1]
     assert manifest["dataset"]["holdout_episodes"] == [2]
     assert manifest["train"]["precision"] == "fp32"
-    assert (Path(manifest["output_dir"]) / "train_manifest.json").is_file()
+    out_dir = Path(manifest["output_dir"])
+    assert (out_dir / "train_manifest.json").is_file()
+    copied_cfg = out_dir / "experiment_config.yaml"
+    assert copied_cfg.is_file()
+    assert copied_cfg.read_text(encoding="utf-8") == raw_yaml
+    assert manifest["experiment_config"] == str(copied_cfg)
 
 
 def test_eval_offline_caches_dataset_and_outputs_diagnostic_metrics(tmp_path: Path) -> None:

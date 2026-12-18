@@ -5,6 +5,7 @@ from __future__ import annotations
 import codecs
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -282,6 +283,8 @@ def run_training(
         }
 
     plan.output_dir.mkdir(parents=True, exist_ok=False)
+    experiment_copy_path = plan.output_dir / "experiment_config.yaml"
+    shutil.copy2(Path(config_path).resolve(), experiment_copy_path)
     resolved_path = plan.output_dir / "resolved_config.yaml"
     resolved_path.write_text(
         yaml.safe_dump(plan.resolved_config, sort_keys=False, allow_unicode=True),
@@ -318,6 +321,7 @@ def run_training(
         "task_name": plan.config.train_task_name,
         "policy_type": plan.config.policy_type,
         "config": str(Path(config_path).resolve()),
+        "experiment_config": str(experiment_copy_path),
         "resolved_config": str(resolved_path),
         "dataset_root": str(plan.config.dataset.root),
         "dataset": {
