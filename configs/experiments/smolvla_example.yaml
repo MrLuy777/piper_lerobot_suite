@@ -12,9 +12,6 @@ experiment:
   batch_size: 8
   # 3090/Ampere 推荐 bf16，与 SmolVLM2 默认权重精度一致
   precision: bf16
-  holdout_episodes: []
-  holdout_layout_ids: []
-  holdout_goal_regions: []
 
 # 将 Piper 双相机对齐 lerobot/smolvla_base 的 3 相机槽位（camera3 由 empty_cameras=1 补齐）
 rename_map:

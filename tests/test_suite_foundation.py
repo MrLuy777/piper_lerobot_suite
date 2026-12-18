@@ -204,18 +204,38 @@ def test_train_experiment_template_validates_with_cli_overrides(tmp_path: Path) 
 
     rendered = render_lerobot_train_config(
         cfg,
-        train_episodes=[0, 1, 2],
         output_dir=out_parent / "run1",
         use_amp=False,
+        effective_train_episodes=3,
     )
     assert "experiment" not in rendered
-    assert rendered["dataset"]["episodes"] == [0, 1, 2]
+    assert "episodes" not in rendered["dataset"]
+    assert rendered["steps"] == 2400
     assert rendered["policy"]["push_to_hub"] is False
     assert rendered["policy"]["use_amp"] is False
 
 
-def test_train_experiment_supports_non_act_policy_and_layout_holdout(tmp_path: Path) -> None:
+def test_train_experiment_uses_lerobot_dataset_split_and_rejects_legacy_holdout(tmp_path: Path) -> None:
     ds_root = _make_dummy_dataset(tmp_path, episodes=6)
+    legacy_yaml = tmp_path / "legacy_holdout.yaml"
+    legacy_yaml.write_text(
+        yaml.safe_dump(
+            {
+                "experiment": {
+                    "mode": "train",
+                    "task_name": "cube_diff",
+                    "dataset_root": str(ds_root),
+                    "output_parent": str(tmp_path / "runs"),
+                    "holdout_episodes": [5],
+                },
+                "policy": {"type": "diffusion", "device": "cuda"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValidationError, match="未知字段"):
+        load_train_experiment(legacy_yaml)
+
     yaml_path = tmp_path / "diffusion.yaml"
     yaml_path.write_text(
         yaml.safe_dump(
@@ -227,8 +247,11 @@ def test_train_experiment_supports_non_act_policy_and_layout_holdout(tmp_path: P
                     "output_parent": str(tmp_path / "runs"),
                     "batch_size": 16,
                     "precision": "fp16",
-                    "holdout_layout_ids": ["layout_B"],
-                    "holdout_goal_regions": ["right"],
+                },
+                "dataset": {
+                    "episodes": [0, 1, 2, 3, 4],
+                    "exclude_episodes": [1],
+                    "eval_split": 0.2,
                 },
                 "policy": {"type": "diffusion", "device": "cuda"},
             }
@@ -238,8 +261,8 @@ def test_train_experiment_supports_non_act_policy_and_layout_holdout(tmp_path: P
     cfg = load_train_experiment(yaml_path)
     assert cfg.policy_type == "diffusion"
     assert cfg.precision == "fp16"
-    assert cfg.holdout_layout_ids == ("layout_B",)
-    assert cfg.holdout_goal_regions == ("right",)
+    assert cfg.lerobot_config["dataset"]["exclude_episodes"] == [1]
+    assert cfg.lerobot_config["dataset"]["eval_split"] == 0.2
 
 
 def test_train_experiment_supports_smolvla_template_and_pretrained_path(tmp_path: Path) -> None:
@@ -280,7 +303,6 @@ def test_train_experiment_supports_smolvla_template_and_pretrained_path(tmp_path
 
     rendered = render_lerobot_train_config(
         cfg,
-        train_episodes=[0, 1],
         output_dir=tmp_path / "runs" / "r1" / "train_out",
         use_amp=True,
     )

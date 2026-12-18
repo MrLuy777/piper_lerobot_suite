@@ -68,7 +68,7 @@
 2. **开启训练中验证集监控（Trackio `eval/eval_loss`）**：
    - 设置 `dataset.eval_split: 0.15`（按每个 `task` 末尾留出 15% 集）+ 顶层 `eval_steps: 500` + `trackio.enable: true`；
    - 启动 `env -u ALL_PROXY -u all_proxy .venv/bin/trackio show --project lerobot` 即可实时对比 `train/loss` 与 `eval/eval_loss`；
-   - *注：若训练后还要用 `piper-suite eval-offline` 评测，请用 `experiment.holdout_*` 显式切分留出集（使用 `eval_split` 时 `holdout_episodes` 应保持 `[]`）。*
+   - *注：需排除特定坏集/批次时使用 LeRobot 原生 `dataset.exclude_episodes`，`train.py` 会将 `eval_split` 与 `exclude_episodes` 解析结果同步记录到 `train_manifest.json`，可直接配合 `piper-suite eval-offline` 评测。*
 
 ### 3.3 模型可训层与进阶抗状态捷径（按需启用）
 

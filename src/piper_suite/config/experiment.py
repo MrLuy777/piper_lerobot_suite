@@ -28,9 +28,6 @@ TRAIN_META_KEYS = frozenset(
         "steps",
         "batch_size",
         "precision",
-        "holdout_episodes",
-        "holdout_layout_ids",
-        "holdout_goal_regions",
     }
 )
 EVAL_KEYS = frozenset(
@@ -89,9 +86,6 @@ class TrainExperimentConfig:
     steps: int | None
     batch_size: int
     precision: str
-    holdout_episodes: tuple[int, ...]
-    holdout_layout_ids: tuple[str, ...]
-    holdout_goal_regions: tuple[str, ...]
     lerobot_config: dict[str, Any] = field(default_factory=dict)
 
     @property
@@ -300,28 +294,51 @@ def load_train_experiment(
             f"{meta_key}.precision 只能是 {sorted(PRECISIONS)}，当前为 {precision!r}"
         )
 
-    holdout = _require_int_list(meta.get("holdout_episodes"), f"{meta_key}.holdout_episodes")
-    bad_holdout = [idx for idx in holdout if idx < 0 or idx >= dataset_info.total_episodes]
-    if bad_holdout:
-        raise ValidationError(
-            f"{meta_key}.holdout_episodes 越界（共 {dataset_info.total_episodes} 集）：{bad_holdout}"
-        )
-
-    holdout_layouts = _require_str_tuple(
-        meta.get("holdout_layout_ids"),
-        f"{meta_key}.holdout_layout_ids",
-    )
-    holdout_regions = _require_str_tuple(
-        meta.get("holdout_goal_regions"),
-        f"{meta_key}.holdout_goal_regions",
-    )
-
     lerobot_config = {k: copy.deepcopy(v) for k, v in raw.items() if k != meta_key}
     policy = lerobot_config.get("policy")
     if not isinstance(policy, dict) or not (
         str(policy.get("type") or "").strip() or str(policy.get("path") or "").strip()
     ):
         raise ValidationError(f"{config_path} 缺少 policy.type 或 policy.path")
+
+    dataset_cfg = lerobot_config.get("dataset")
+    if dataset_cfg is not None:
+        if not isinstance(dataset_cfg, dict):
+            raise ValidationError(f"{config_path} 的 dataset 必须是映射")
+        raw_eps = dataset_cfg.get("episodes")
+        if raw_eps is not None:
+            eps_list = _require_int_list(raw_eps, "dataset.episodes")
+            if not eps_list:
+                raise ValidationError("dataset.episodes 不能为空列表")
+            bad_eps = [idx for idx in eps_list if idx < 0 or idx >= dataset_info.total_episodes]
+            if bad_eps:
+                raise ValidationError(
+                    f"dataset.episodes 越界（共 {dataset_info.total_episodes} 集）：{bad_eps}"
+                )
+        else:
+            eps_list = list(range(dataset_info.total_episodes))
+
+        raw_excl = dataset_cfg.get("exclude_episodes")
+        if raw_excl is not None:
+            excl_list = _require_int_list(raw_excl, "dataset.exclude_episodes")
+            bad_excl = [idx for idx in excl_list if idx < 0 or idx >= dataset_info.total_episodes]
+            if bad_excl:
+                raise ValidationError(
+                    f"dataset.exclude_episodes 越界（共 {dataset_info.total_episodes} 集）：{bad_excl}"
+                )
+        else:
+            excl_list = []
+
+        if not [idx for idx in eps_list if idx not in set(excl_list)]:
+            raise ValidationError("过滤 dataset.exclude_episodes 后训练集为空")
+
+        raw_split = dataset_cfg.get("eval_split", 0.0)
+        if (
+            isinstance(raw_split, bool)
+            or not isinstance(raw_split, (int, float))
+            or not (0.0 <= float(raw_split) < 1.0)
+        ):
+            raise ValidationError(f"dataset.eval_split 必须在 [0.0, 1.0) 内，当前为 {raw_split!r}")
 
     return TrainExperimentConfig(
         mode=mode,
@@ -331,9 +348,6 @@ def load_train_experiment(
         steps=steps,
         batch_size=batch_size,
         precision=precision,
-        holdout_episodes=tuple(holdout),
-        holdout_layout_ids=holdout_layouts,
-        holdout_goal_regions=holdout_regions,
         lerobot_config=lerobot_config,
     )
 
@@ -341,9 +355,9 @@ def load_train_experiment(
 def render_lerobot_train_config(
     config: TrainExperimentConfig,
     *,
-    train_episodes: list[int],
     output_dir: Path,
     use_amp: bool | None = None,
+    effective_train_episodes: int | None = None,
 ) -> dict[str, Any]:
     """Render a sanitized dict consumable by ``lerobot-train`` (no suite-only headers)."""
     rendered = copy.deepcopy(config.lerobot_config)
@@ -359,13 +373,19 @@ def render_lerobot_train_config(
     dataset = rendered.setdefault("dataset", {})
     dataset["repo_id"] = config.train_task_name
     dataset["root"] = str(config.dataset.root)
-    dataset["episodes"] = list(train_episodes)
     dataset.setdefault("use_imagenet_stats", False)
 
     if use_amp is not None:
         policy["use_amp"] = use_amp
 
-    steps = config.steps if config.steps is not None else len(train_episodes) * STEPS_PER_EPISODE
+    if effective_train_episodes is None:
+        base = dataset.get("episodes")
+        total = len(base) if isinstance(base, list) else config.dataset.total_episodes
+        excl = set(dataset.get("exclude_episodes") or ())
+        selected = total - len(excl & set(base if isinstance(base, list) else range(config.dataset.total_episodes)))
+        effective_train_episodes = max(1, selected)
+
+    steps = config.steps if config.steps is not None else effective_train_episodes * STEPS_PER_EPISODE
     rendered["steps"] = steps
     rendered["batch_size"] = config.batch_size
     rendered["output_dir"] = str(output_dir)

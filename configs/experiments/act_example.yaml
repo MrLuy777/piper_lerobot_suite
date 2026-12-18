@@ -12,9 +12,6 @@ experiment:
   batch_size: 8
   # auto: 按设备能力自动选择（支持 CUDA bf16/fp16 时启用，CPU 回退 fp32）
   precision: auto
-  holdout_episodes: []
-  holdout_layout_ids: []
-  holdout_goal_regions: []
 
 policy:
   type: act

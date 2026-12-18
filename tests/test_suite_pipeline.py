@@ -180,8 +180,12 @@ def test_train_pipeline_renders_split_respects_precision_and_writes_manifest(tmp
                 "steps": 100,
                 "batch_size": 4,
                 "precision": "fp32",
-                "holdout_layout_ids": ["layout-B"],
             },
+            "dataset": {
+                "exclude_episodes": [2],
+                "eval_split": 0.5,
+            },
+            "eval_steps": 50,
             "policy": {"type": "act", "device": "cpu"},
         }
     )
@@ -192,15 +196,19 @@ def test_train_pipeline_renders_split_respects_precision_and_writes_manifest(tmp
     def fake_trainer(resolved_path: Path, env: dict[str, str], log_path: Path) -> int:
         seen_env.update(env)
         rendered = yaml.safe_load(resolved_path.read_text(encoding="utf-8"))
-        assert rendered["dataset"]["episodes"] == [0, 1]
+        assert rendered["dataset"]["exclude_episodes"] == [2]
+        assert rendered["dataset"]["eval_split"] == 0.5
+        assert rendered["eval_steps"] == 50
         assert rendered["policy"]["use_amp"] is False
         log_path.write_text("ok\n", encoding="utf-8")
         return 0
 
     manifest = run_training(cfg_path, trainer_fn=fake_trainer)
     assert "ACCELERATE_MIXED_PRECISION" not in seen_env
-    assert manifest["dataset"]["train_episodes"] == [0, 1]
-    assert manifest["dataset"]["holdout_episodes"] == [2]
+    assert manifest["dataset"]["train_episodes"] == [0]
+    assert manifest["dataset"]["eval_episodes"] == [1]
+    assert manifest["dataset"]["exclude_episodes"] == [2]
+    assert manifest["dataset"]["eval_split"] == 0.5
     assert manifest["train"]["precision"] == "fp32"
     out_dir = Path(manifest["output_dir"])
     assert (out_dir / "train_manifest.json").is_file()

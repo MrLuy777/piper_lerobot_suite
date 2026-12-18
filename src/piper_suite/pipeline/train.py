@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import codecs
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -22,7 +23,6 @@ from piper_suite.config.experiment import (
     load_train_experiment,
     render_lerobot_train_config,
 )
-from piper_suite.data.split import SplitResult, compute_split
 from piper_suite.data.validate import validate_dataset
 from piper_suite.errors import RuntimeFailure, ValidationError
 from piper_suite.specs import STANDARD_FEATURE_KEYS
@@ -33,12 +33,79 @@ class TrainPlan:
     """Resolved training plan prior to launching ``lerobot-train``."""
 
     config: TrainExperimentConfig
-    split: SplitResult
+    train_episodes: tuple[int, ...]
+    eval_episodes: tuple[int, ...]
+    exclude_episodes: tuple[int, ...]
+    eval_split: float
     steps: int
     accelerate_precision: str | None
     use_amp: bool
     output_dir: Path
     resolved_config: dict[str, Any]
+
+
+def _episode_task_map(root: Path) -> dict[int, str]:
+    episodes_dir = root / "meta" / "episodes"
+    parquet_files = sorted(episodes_dir.rglob("*.parquet")) if episodes_dir.is_dir() else []
+    if parquet_files:
+        import pyarrow.dataset as pa_dataset
+
+        table = pa_dataset.dataset(parquet_files, format="parquet").to_table(
+            columns=["episode_index", "tasks"]
+        )
+        mapping: dict[int, str] = {}
+        for ep_idx, tasks in zip(
+            table["episode_index"].to_pylist(),
+            table["tasks"].to_pylist(),
+            strict=True,
+        ):
+            mapping[int(ep_idx)] = str(tasks[0]) if tasks else ""
+        return mapping
+
+    jsonl_path = root / "meta" / "piper_episodes.jsonl"
+    if jsonl_path.is_file():
+        mapping = {}
+        for line in jsonl_path.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            row = json.loads(line)
+            mapping[int(row["episode_index"])] = str(row.get("task") or "")
+        return mapping
+    return {}
+
+
+def _resolve_lerobot_split(
+    cfg: TrainExperimentConfig,
+) -> tuple[tuple[int, ...], tuple[int, ...], tuple[int, ...], float]:
+    dataset_cfg = cfg.lerobot_config.get("dataset") or {}
+    raw_eps = dataset_cfg.get("episodes")
+    base = list(raw_eps) if raw_eps is not None else list(range(cfg.dataset.total_episodes))
+    exclude = tuple(sorted(set(dataset_cfg.get("exclude_episodes") or ())))
+    excl_set = set(exclude)
+    selected = [int(ep) for ep in base if int(ep) not in excl_set]
+    if not selected:
+        raise ValidationError("过滤 dataset.exclude_episodes 后训练集为空")
+
+    eval_split = float(dataset_cfg.get("eval_split") or 0.0)
+    if eval_split == 0.0:
+        return tuple(selected), (), exclude, 0.0
+
+    task_map = _episode_task_map(cfg.dataset.root)
+    task_to_eps: dict[str, list[int]] = {}
+    for ep in selected:
+        task_to_eps.setdefault(task_map.get(ep, ""), []).append(ep)
+
+    train_eps: list[int] = []
+    eval_eps: list[int] = []
+    for eps in task_to_eps.values():
+        n_eval = math.ceil(len(eps) * eval_split)
+        train_eps.extend(eps[: len(eps) - n_eval])
+        eval_eps.extend(eps[len(eps) - n_eval :])
+    if not train_eps:
+        raise ValidationError(
+            f"dataset.eval_split={eval_split} 切分后训练集为空（可用集数={len(selected)}）"
+        )
+    return tuple(train_eps), tuple(eval_eps), exclude, eval_split
 
 
 def resolve_mixed_precision(
@@ -127,12 +194,7 @@ def prepare_training_run(
     )
     _validate_training_dataset(cfg.dataset.root)
 
-    split = compute_split(
-        cfg.dataset.root,
-        holdout_episodes=cfg.holdout_episodes,
-        holdout_layout_ids=cfg.holdout_layout_ids,
-        holdout_goal_regions=cfg.holdout_goal_regions,
-    )
+    train_eps, eval_eps, exclude_eps, eval_split = _resolve_lerobot_split(cfg)
 
     device_str = str((cfg.lerobot_config.get("policy") or {}).get("device") or "auto")
     accel_prec, use_amp = resolve_mixed_precision(
@@ -146,15 +208,18 @@ def prepare_training_run(
     train_out = out_dir / "train_out"
     rendered = render_lerobot_train_config(
         cfg,
-        train_episodes=list(split.train_episodes),
         output_dir=train_out,
         use_amp=use_amp,
+        effective_train_episodes=len(train_eps),
     )
-    steps = int(rendered["steps"]) if rendered.get("steps") else len(split.train_episodes) * STEPS_PER_EPISODE
+    steps = int(rendered["steps"]) if rendered.get("steps") else len(train_eps) * STEPS_PER_EPISODE
 
     return TrainPlan(
         config=cfg,
-        split=split,
+        train_episodes=train_eps,
+        eval_episodes=eval_eps,
+        exclude_episodes=exclude_eps,
+        eval_split=eval_split,
         steps=steps,
         accelerate_precision=accel_prec,
         use_amp=use_amp,
@@ -274,8 +339,10 @@ def run_training(
             "task_name": plan.config.train_task_name,
             "policy_type": plan.config.policy_type,
             "dataset_root": str(plan.config.dataset.root),
-            "train_episodes": list(plan.split.train_episodes),
-            "holdout_episodes": list(plan.split.holdout_episodes),
+            "train_episodes": list(plan.train_episodes),
+            "eval_episodes": list(plan.eval_episodes),
+            "exclude_episodes": list(plan.exclude_episodes),
+            "eval_split": plan.eval_split,
             "steps": plan.steps,
             "batch_size": plan.config.batch_size,
             "precision": plan.accelerate_precision or "fp32",
@@ -328,8 +395,10 @@ def run_training(
             "episodes": plan.config.dataset.total_episodes,
             "frames": plan.config.dataset.total_frames,
             "codebase_version": plan.config.dataset.codebase_version,
-            "train_episodes": list(plan.split.train_episodes),
-            "holdout_episodes": list(plan.split.holdout_episodes),
+            "train_episodes": list(plan.train_episodes),
+            "eval_episodes": list(plan.eval_episodes),
+            "exclude_episodes": list(plan.exclude_episodes),
+            "eval_split": plan.eval_split,
         },
         "train": {
             "steps": plan.steps,
