@@ -29,6 +29,17 @@
    - `train_state_proj: true` 解冻了 `model.state_proj`（`Linear(32 -> 960)`，`31,680` 参数），连同 `lm_expert`（`98,245,840` 参数）与 4 个动作/时间投影层共 `99,880,992` 参数可自由更新。
    - 梯度沿“最低阻力路径”迅速将 `observation.state` 编码成轨迹指纹：开头由 `state_0` 决定 50 步动作 chunk（`n_action_steps=50` 开环执行），到达 `state_50` 后又借状态反馈接续同一条记忆曲线。
 
+### 排查与取证方法论（如何推导出上述结论）
+
+遇到“loss 收敛但真机失效”时，可按以下 4 步可复用的诊断链逐步锁定根因，避免盲目调参或重训：
+
+1. **先用 `piper-suite replay` 排除硬件与底层执行失真**：先验证从臂开环回放示教轨迹能否跟住目标位置、夹爪是否有延迟，确认执行链路无误后再把问题收敛到模型输出。
+2. **查 `train.log` + 抽测训练集 chunk 误差，排除“传统欠拟合”**：若 loss 已降至平台期且训练集动作预测误差很小，说明模型容量与步数已足，单纯加步数只会加重过拟合。
+3. **做单帧模态消融（关键分水岭）**：固定同一样本帧，每次只替换语言、替换图像、涂黑图像或替换/微扰 `observation.state`，比较输出动作 chunk 的平均 L1 变化量，直接量化模型到底在“听”哪一路输入。
+4. **顺藤摸瓜审计数据与结构参数**：
+   - **数据可分性（“瞎子 1-NN”测试）**：丢掉图像与语言，仅用归一化 `observation.state` 找最近邻（排除 `|dt|<=1`），统计同集命中率、同任务命中率与 1-NN 动作 MSE，判断状态空间是否本身就足以“查表认轨迹”；
+   - **配置与参数审计**：核对保存的 `train_config.json`（确认增广、切分与冻结开关），遍历 `named_parameters()` 统计冻结与可训权重占比，并核算视觉编码与 PixelShuffle 压缩后的有效视觉 token 数。
+
 ---
 
 ## 2. 诊断与验收判据
@@ -80,3 +91,127 @@
    - 当前 `.venv` 默认未安装 `peft`；安装后需设 `policy.use_peft: true` 并显式覆盖 `peft.target_modules`（因为 SmolVLA 默认 LoRA 目标不含 `vlm` 与 `connector`），同时通过 `peft.full_training_modules` 保留 `state_proj`、`action_*_proj` 完整可训。
 3. **堵死 `observation.state` 捷径（当前 `lerobot==0.7.1` 需改代码）**：
    - 当前版本原生没有 `state_noise` / `state_dropout` YAML 参数。如需彻底抑制状态记忆，可在训练封装中仅在 `policy.training` 时对归一化后的 `observation.state` 注入轻微高斯噪声或随机 State Dropout（不改代码时仅能用 `policy.train_state_proj: false` 做对照测试）。
+
+### 3.4 措施之间的协同机制：为什么“多采 + 图像增广”必须接力配合？
+
+1. **视觉增广能堵住“背死图”的次级捷径，但无法单独堵住 `state` 捷径**：
+   - 无增广时，同一帧像素在几十个 epoch 里完全不变，模型容易记死整图亮度、背景反光或角落纹理，而不去定位目标物；
+   - 加入亮度/对比度/饱和度与微幅仿射抖动后，绝对像素值与固定背景坐标失效，被迫依赖相对夹爪/目标物与显著颜色特征；
+   - **但若 `observation.state` 本身仍可无冲突地唯一区分每条轨迹，单把图像变“吵”反而可能让梯度更加信任丝毫不动的 `state` 通路**。
+2. **两棒接力才构成完整闭环**：
+   - **第一棒（多位置覆盖 + 统一起点停靠位 / 或状态加噪）**：让相同或接近的 `observation.state` 在训练集里对应多个不同方块位置与不同任务，打破状态“轨迹指纹”，逼模型**不得不去看图和语言消歧**；
+   - **第二棒（克制的在线图像增广）**：在模型被迫看图之后，堵死“死记静态截图”的次级捷径。其中 `RandomAffine` 需限制在微幅范围（`degrees: [-3.0, 3.0]`、`translate: [0.03, 0.03]`），既能打散像素记忆与模拟相机微小晃动，又不会破坏桌面抓取所需的绝对空间位置对应关系；颜色敏感任务必须保持 `hue.weight: 0.0`。
+
+---
+
+## 4. 诊断实操命令（可直接复制执行）
+
+先设置环境变量指向待排查的数据集、运行目录与 checkpoint：
+
+```bash
+export DS=/abs/path/to/dataset
+export RUN_DIR=/abs/path/to/train_log/<YYYYMMDD_HHMM>_<run_name>
+export CKPT="$RUN_DIR/train_out/checkpoints/last/pretrained_model"
+```
+
+### 4.1 硬件底线与收敛健康检查
+
+```bash
+# 1) 实机回放 1 集确认硬件跟踪与夹爪延迟正常（先确保从臂在起点容差内）
+piper-suite replay --dataset "$DS" --episode 0 --record
+
+# 2) 查看 train.log 末尾训练步的 loss / grad_norm / lr 收敛情况
+grep "loss:" "$RUN_DIR/train.log" | tail -n 15
+
+# 3) 打开 Trackio 看板对照 train/loss 与 eval/eval_loss
+env -u ALL_PROXY -u all_proxy .venv/bin/trackio show --project lerobot
+
+# 4) 离线评估验证集开环分关节 L1 误差
+piper-suite eval-offline --config configs/experiments/eval.local.yaml
+```
+
+### 4.2 单帧模态敏感度消融（检验是否“只认 state 不看图/文”）
+
+```bash
+.venv/bin/python -c '
+import os, torch, numpy as np
+from lerobot.policies.smolvla.modeling_smolvla import SmolVLAPolicy
+from lerobot.policies.factory import make_pre_post_processors
+from lerobot.datasets.lerobot_dataset import LeRobotDataset
+
+ds_root, ckpt = os.environ["DS"], os.environ["CKPT"]
+pol = SmolVLAPolicy.from_pretrained(ckpt).to("cuda").eval()
+pre, post = make_pre_post_processors(pol.config, pretrained_path=ckpt)
+ds = LeRobotDataset(repo_id="diag", root=ds_root)
+ep_tasks = ds.meta.episodes["tasks"]
+ep_a = 0
+ep_b = next((i for i, t in enumerate(ep_tasks) if t != ep_tasks[0]), len(ep_tasks) - 1)
+sa = ds[int(ds.meta.episodes["dataset_from_index"][ep_a])]
+sb = ds[int(ds.meta.episodes["dataset_from_index"][ep_b])]
+
+def pred(sample):
+    b = {}
+    for k, v in sample.items():
+        if k.startswith("observation."):
+            km = {"observation.images.external": "observation.images.camera1", "observation.images.wrist": "observation.images.camera2"}.get(k, k)
+            b[km] = (v if torch.is_tensor(v) else torch.tensor(v)).unsqueeze(0)
+        elif k == "task":
+            b["task"] = [v]
+    with torch.no_grad():
+        torch.manual_seed(0)
+        return post(pol.predict_action_chunk(pre(b)))[0].cpu().numpy()
+
+a0 = pred(sa)
+for label, mod in [
+    ("change language",  {**sa, "task": sb["task"]}),
+    ("swap images",      {**sa, "observation.images.external": sb["observation.images.external"], "observation.images.wrist": sb["observation.images.wrist"]}),
+    ("black images",     {**sa, "observation.images.external": torch.zeros_like(sa["observation.images.external"]), "observation.images.wrist": torch.zeros_like(sa["observation.images.wrist"])}),
+    ("swap state",       {**sa, "observation.state": sb["observation.state"]}),
+    ("perturb +0.02rad", {**sa, "observation.state": sa["observation.state"] + torch.tensor([0.02]*6 + [0.0])}),
+]:
+    print(f"{label:18s}: L1_diff={np.abs(pred(mod) - a0).mean():.4f}")
+'
+```
+
+*(健康预期：`change language` 与 `swap images` / `black images` 的 `L1_diff` 应显著大于 `perturb +0.02rad`，且不应出现 `swap state` 远大于 `swap images` 的现象。)*
+
+### 4.3 数据集状态可分性（“瞎子 1-NN”）与冻结参数审计
+
+```bash
+# 1) 不看图和语言，检查仅凭 7 维 observation.state 是否足以区分集号/任务并预测动作
+.venv/bin/python -c '
+import os, glob, numpy as np, pandas as pd
+ds = os.environ["DS"]
+files = sorted(glob.glob(f"{ds}/data/chunk-*/*.parquet"))
+df = pd.concat([pd.read_parquet(f) for f in files], ignore_index=True).sort_values(["episode_index", "frame_index"])
+by_ep = list(df.groupby("episode_index"))
+init_j = np.rad2deg(np.stack([np.asarray(g["observation.state"].iloc[0])[:6] for _, g in by_ep]))
+d0 = np.linalg.norm(init_j[:, None, :] - init_j[None, :, :], axis=-1)
+np.fill_diagonal(d0, np.inf)
+nn0 = d0.min(axis=1)
+print(f"t=0 6-joint NN dist (deg): min={nn0.min():.2f}, median={np.median(nn0):.2f}, max={nn0.max():.2f}")
+
+S, A = np.stack(df["observation.state"].to_numpy()), np.stack(df["action"].to_numpy())
+ep, tk, fr = df["episode_index"].to_numpy(), df["task_index"].to_numpy(), df["frame_index"].to_numpy()
+Sn = (S - S.mean(0)) / (S.std(0) + 1e-8)
+idx = np.random.default_rng(0).choice(len(S), size=min(1000, len(S)), replace=False)
+dmat = np.linalg.norm(Sn[idx, None, :] - Sn[None, :, :], axis=-1)
+same_t = (ep[idx, None] == ep[None, :]) & (np.abs(fr[idx, None] - fr[None, :]) <= 1)
+nn = np.where(same_t, np.inf, dmat).argmin(axis=1)
+print(f"State-only 1-NN: same_ep={(ep[idx]==ep[nn]).mean():.3f}, same_task={(tk[idx]==tk[nn]).mean():.3f}, act_MSE={np.mean((A[idx]-A[nn])**2):.5f} (var={np.mean((A-A.mean(0))**2):.4f})")
+'
+
+# 2) 核对实际冻结开关（train_config.json）与 VLM 可训参数量
+grep -E '"freeze_vision_encoder"|"train_expert_only"|"train_state_proj"|"eval_split"|"enable"' "$CKPT/train_config.json"
+.venv/bin/python -c '
+import os
+from lerobot.policies.smolvla.modeling_smolvla import SmolVLAPolicy
+pol = SmolVLAPolicy.from_pretrained(os.environ["CKPT"])
+pol.model.set_requires_grad()
+pol.model.vlm_with_expert.set_requires_grad()
+tot = sum(p.numel() for p in pol.parameters())
+tr = sum(p.numel() for p in pol.parameters() if p.requires_grad)
+vlm_tr = sum(p.numel() for p in pol.model.vlm_with_expert.vlm.parameters() if p.requires_grad)
+print(f"total={tot:,}, trainable={tr:,}, vlm_trainable={vlm_tr:,}")
+'
+```
